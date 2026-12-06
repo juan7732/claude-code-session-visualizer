@@ -2,7 +2,7 @@
 
 _Applies to SessionVisualizer (the macOS app) and the `skit` command-line tool published from
 https://github.com/juan7732/claude-code-session-visualizer, including the `juan7732/tap/sessionvisualizer` Homebrew
-cask. Last updated: 2026-12-05._
+cask. Last updated: 2026-12-06._
 
 SessionVisualizer and `skit` run on your Mac. There is no service behind them, no account system, and no telemetry. They
 do handle sensitive material: a Claude Code or Antigravity transcript holds your prompts, the contents of files, the
@@ -13,13 +13,15 @@ sent over the network, so you can judge that for yourself.
 
 - SessionVisualizer does **not** collect, transmit, or store analytics, usage data, crash reports, or any personal
   information. It never checks for updates.
-- Your sessions do **not** leave your Mac. They are read from Claude Code's and Antigravity's folders, copied into
-  `~/.sessionkit/`, and indexed and searched there.
+- Your sessions do **not** leave your Mac unless **you** explicitly configure a self-hosted `skitd` sync URL of your own
+  (`skit sync setup <url>` or **Settings › Sync**). By default they are read from Claude Code's and Antigravity's
+  folders, copied into `~/.sessionkit/`, and indexed and searched locally.
 - It does **not** read, use, or transmit your Claude or Google credentials. Only if you explicitly click **Send via
-  Claude CLI** in Keep Warm on a closed session does the app invoke your local `claude --resume` command with the
-  message you confirmed.
-- The only network request `skit` ever makes itself is the download of one model file from Hugging Face, and only when
-  **you** run `skit embed` to turn on search by meaning. The app itself makes no direct network request.
+  Claude CLI** in Keep Warm on a closed session (or run `skit recover <id>` in your terminal) does it invoke your local
+  `claude` CLI.
+- By default, the only network request `skit` ever makes itself is the download of one model file from Hugging Face, and
+  only when **you** run `skit embed` to turn on search by meaning. If you enable `skit sync`, `skit` communicates only
+  with the `skitd` server URL you configured, using a Bearer token stored in your macOS Keychain (`skit-sync`).
 - The archive it keeps contains everything your transcripts contain, secrets included, for as long as you keep it.
   `skit forget <session>` (or **Session › Forget from Archive…** in the app) purges a single session from the archive,
   index, vectors, and annotations; deleting `~/.sessionkit/` removes all of it.
@@ -61,20 +63,21 @@ shell's profile, as opening a terminal would. Nothing of the answer is stored.
 
 ## What it stores on your machine
 
-| Path                                                           | Contents                                                                                                                                                                                                                                 | Written by                                          |
-| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `~/.sessionkit/archive/`                                       | A lossless copy of every transcript: plain JSONL under zstd. Everything Claude Code recorded is in it: prompts, answers, tool calls and their results, the system prompt and tool definitions.                                           | The archiver (`skit serve`), `skit archive`         |
-| `~/.sessionkit/skit.sqlite` (and `-wal`, `-shm`)               | The index: each session's summary and numbers, the text of prompts, answers and tool results for search, the paths of files touched, which skills, agents and connectors were used, and, after `skit embed`, vectors computed from text. | The archiver, `skit archive`, `skit embed`          |
-| `~/.sessionkit/annotations.json`                               | The pins, tags and notes you add to sessions.                                                                                                                                                                                            | You, in the app or with `skit annotate`             |
-| `~/.sessionkit/forgotten.json`                                 | Session IDs you deleted with `skit forget`, so background sweeps and live views ignore transcripts still present in Claude Code or Antigravity.                                                                                          | You, with `skit forget` or **Forget from Archive…** |
-| `~/.sessionkit/pricing.json`                                   | The local pricing table (rates per million tokens for Claude and Gemini models) used to compute API-equivalent value. Never overwritten once created.                                                                                    | The engine on first run, or you by hand             |
-| `~/.sessionkit/models/`                                        | The embedding model, a public file, once downloaded.                                                                                                                                                                                     | `skit embed`                                        |
-| `~/.sessionkit/serve.log`                                      | The archiver's log: times, session ids, record counts and errors, which can name file paths. It is cut back when it passes 50 MB.                                                                                                        | The archiver                                        |
-| `~/.sessionkit/skit.sock`, `*.lock`, `run/`                    | The socket the app talks to, lock files, and a note of the model server's process while it runs.                                                                                                                                         | The archiver                                        |
-| `~/Library/LaunchAgents/dev.sessionkit.skit.plist`             | The login item that keeps the archiver running.                                                                                                                                                                                          | `skit service install`, or the app's first run      |
-| `~/.local/bin/skit` (or `~/bin`, `/usr/local/bin`)             | A link to the `skit` inside the app, so that a terminal finds it. Only when you choose Install Command Line Tool…; your shell's profile is not edited.                                                                                   | You, in the app                                     |
-| `~/Library/Preferences/dev.sessionkit.SessionVisualizer.plist` | The app's settings, your recent searches (Settings can turn that off), where you left a session's canvas, and which sessions have a reminder on.                                                                                         | The app                                             |
-| A place you choose                                             | A session exported as Markdown, or an image extracted from one.                                                                                                                                                                          | You, with Export or `skit export` and `skit images` |
+| Path                                                           | Contents                                                                                                                                                                                                                                                 | Written by                                          |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `~/.sessionkit/archive/`                                       | A lossless copy of every transcript: plain JSONL under zstd. Everything Claude Code recorded is in it: prompts, answers, tool calls and their results, the system prompt and tool definitions.                                                           | The archiver (`skit serve`), `skit archive`         |
+| `~/.sessionkit/skit.sqlite` (and `-wal`, `-shm`)               | The index: each session's summary and numbers, the text of prompts, answers and tool results for search, the paths of files touched, which skills, agents and connectors were used, and, after `skit embed`, vectors computed from text.                 | The archiver, `skit archive`, `skit embed`          |
+| `~/.sessionkit/annotations.json`                               | The pins, tags and notes you add to sessions.                                                                                                                                                                                                            | You, in the app or with `skit annotate`             |
+| `~/.sessionkit/forgotten.json`                                 | Session IDs you deleted with `skit forget`, so background sweeps and live views ignore transcripts still present in Claude Code or Antigravity.                                                                                                          | You, with `skit forget` or **Forget from Archive…** |
+| `~/.sessionkit/pricing.json`                                   | The local pricing table (rates per million tokens for Claude and Gemini models) used to compute API-equivalent value. Never overwritten once created.                                                                                                    | The engine on first run, or you by hand             |
+| `~/.sessionkit/sync.json`, `remote-catalog.json`               | Optional sync settings (your `skitd` URL, device name, rolling pull window, last sync result) and cached remote session metadata when you enable `skit sync`. Your `skitd` Bearer token is stored in macOS Keychain (`skit-sync`), never in `sync.json`. | You, with `skit sync setup` or **Settings › Sync**  |
+| `~/.sessionkit/models/`                                        | The embedding model, a public file, once downloaded.                                                                                                                                                                                                     | `skit embed`                                        |
+| `~/.sessionkit/serve.log`                                      | The archiver's log: times, session ids, record counts and errors, which can name file paths. It is cut back when it passes 50 MB.                                                                                                                        | The archiver                                        |
+| `~/.sessionkit/skit.sock`, `*.lock`, `run/`                    | The socket the app talks to, lock files, and a note of the model server's process while it runs.                                                                                                                                                         | The archiver                                        |
+| `~/Library/LaunchAgents/dev.sessionkit.skit.plist`             | The login item that keeps the archiver running.                                                                                                                                                                                                          | `skit service install`, or the app's first run      |
+| `~/.local/bin/skit` (or `~/bin`, `/usr/local/bin`)             | A link to the `skit` inside the app, so that a terminal finds it. Only when you choose Install Command Line Tool…; your shell's profile is not edited.                                                                                                   | You, in the app                                     |
+| `~/Library/Preferences/dev.sessionkit.SessionVisualizer.plist` | The app's settings, your recent searches (Settings can turn that off), where you left a session's canvas, and which sessions have a reminder on.                                                                                                         | The app                                             |
+| A place you choose                                             | A session exported as Markdown, or an image extracted from one.                                                                                                                                                                                          | You, with Export or `skit export` and `skit images` |
 
 Everything under `~/.sessionkit/` except the model is created readable by your user account alone. Nothing is encrypted
 beyond what your disk already is: anyone who can read your home folder can read the archive, exactly as they can read
@@ -95,10 +98,15 @@ subject to Hugging Face's privacy policy. It happens once, and never unless you 
 this repository's releases on GitHub. That request is Homebrew's or your browser's, made when you ask, and is subject to
 GitHub's privacy statement. The app never checks for a newer version by itself.
 
+**Your own `skitd` server, only if you enable `skit sync`.** When you run `skit sync setup <url>` or enable sync in
+**Settings › Sync**, `skit` pushes your archived transcripts, companion files, vectors, annotations, `forgotten.json`
+tombstones, and live `Now` session summaries over HTTPS to that URL, and pulls recent sessions from it. `skit` talks
+only to the URL you configured — there is no hosted service operated by this project.
+
 **Nothing else.** The app and the engine talk to each other over a Unix socket in `~/.sessionkit/`, not over a network
 port. Search by meaning runs the model in `llama-server`, a separate program you install yourself; `skit` starts it
 bound to `127.0.0.1` only, in offline mode, behind a key made up for that run, and the text it is given does not leave
-the Mac. No command checks for updates. The `skit` binary contains no other HTTP client.
+the Mac. No command checks for updates.
 
 A few things happen only because you ask, and stay on your Mac unless you take them further:
 

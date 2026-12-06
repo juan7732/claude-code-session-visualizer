@@ -4,16 +4,19 @@ A native Mac app that keeps every Claude Code and Antigravity session and shows 
 
 ![One session's Summary: what it was about, where it ended, the files it wrote, a failed call, context and cost](docs/launch/screenshots/summary.png)
 
-Claude Code and Antigravity write a transcript of every session — and Claude Code, by default, deletes transcripts after
-30 days. SessionVisualizer keeps a lossless copy on your Mac and turns each session from either harness into something
-you can read: a summary, the transcript, a canvas of how the work branched, a timeline of where the time went, and the
-files it touched. It merges sessions from the same workspace under one project, searches across all of them by words or
-by meaning, and shows what every running session is doing right now.
+Claude Code and Google Antigravity write a transcript of every session — and Claude Code, by default, deletes
+transcripts after 30 days. SessionVisualizer keeps a lossless copy on your Mac and turns each session from either
+harness into something you can read: a summary, the transcript, a canvas of how the work branched (subagents, swarms and
+Battle Mode pairs), a timeline of where the time went, deliverables (Markdown, Mermaid diagrams and sandboxed HTML), and
+the files it touched. It merges sessions from the same workspace under one project, searches across all of them by words
+or by meaning, and shows what every running session is doing right now.
 
-It comes with `skit`, the same engine as a command line tool, with `--json` on every command and `--harness` filtering
-for scripts and agents.
+It comes with `skit`, the same engine as a command line tool (plus an MCP server and Antigravity plugin), with `--json`
+on every command and `--harness` / `--origin` filtering for scripts and agents.
 
-Nothing leaves your machine. It is free and open source, and it is not made by or affiliated with Anthropic or Google.
+Nothing leaves your machine unless you point it at a self-hosted [`skitd`](docs/skitd.md) vault of your own to sync
+across your personal Macs or check live sessions from your phone. It is free and open source, and it is not made by or
+affiliated with Anthropic or Google.
 
 > **An early release.** Everything on this page works today, and the app is signed and notarised:
 > [install it with Homebrew](#install). It is not 1.0 yet, so things will still change. Apple silicon Macs only, macOS
@@ -25,8 +28,10 @@ Nothing leaves your machine. It is free and open source, and it is not made by o
 
 ![Now: three cards, one running a command, one waiting for you with three minutes of cache left, one closed](docs/launch/screenshots/now.png)
 
-A card for every session at work: what it is doing at this moment, whether it is waiting for you, and a countdown to
-when its prompt cache expires. One click brings the editor window or terminal that runs it to the front.
+A card for every Claude Code and Antigravity session at work — on this Mac, and across your other personal Macs when
+synced with [`skitd`](docs/skitd.md): what it is doing at this moment, its live focus, whether it is waiting for you,
+and a countdown to when its prompt cache expires (plus a macOS menu bar countdown and optional Keep Warm helper). One
+click brings the editor window or terminal that runs a local session to the front.
 
 ### One session, five ways
 
@@ -96,16 +101,20 @@ takes them.
 
 The first run says all of this before the app does any of it.
 
-- **It reads Claude Code's files and never writes them.** Nothing under `~/.claude` is changed. It does not start,
-  resume or steer sessions.
+- **It reads Claude Code's and Antigravity's files and never writes them.** Nothing under `~/.claude` or `~/.gemini` is
+  changed. It does not start, resume or steer sessions (unless you explicitly confirm a local Keep Warm resume or run
+  `skit recover`).
 - **It keeps its own copy in `~/.sessionkit/`:** each transcript as plain JSONL under zstd (`zstd -dc <file>` gives it
-  back without this tool) and a SQLite index. The archive never ends up holding less than it did.
-- **It installs one background program,** a login item that runs `skit serve`. It copies each session before Claude Code
-  can delete it, whether or not the app is open, and it is what the app talks to. Nothing is installed until you press
-  the button.
-- **It does not use the network.** No account, no telemetry, no update check. The engine listens on a Unix socket, not a
-  port. The one exception is yours to start: search by meaning downloads its model once (about 310 MB, checksum
-  verified).
+  back without this tool), companion subagents and Antigravity deliverables, and a SQLite index. The archive never ends
+  up holding less than it did, and `skit forget <id>` (or **Session › Forget from Archive…**) cleanly purges any single
+  session you do not want kept.
+- **It installs one background program,** a login item that runs `skit serve`. It watches both `~/.claude/projects` and
+  `~/.gemini/antigravity/brain`, copying each session before either harness can delete it, whether or not the app is
+  open, and it is what the app talks to. Nothing is installed until you press the button.
+- **It does not use the network by default.** No account, no telemetry, no update check. The engine listens on a Unix
+  socket, not a port. Two opt-in features use the network only when you ask: `skit embed` downloads its local embedding
+  model once from Hugging Face (about 310 MB, checksum verified), and `skit sync` syncs with a self-hosted
+  [`skitd`](docs/skitd.md) server of your own if you configure one.
 
 Transcripts hold file contents, command output and, by accident, secrets. So does the archive; it is readable by your
 user alone. [`PRIVACY.md`](PRIVACY.md) lists exactly what is read, what is stored and what is sent; the
@@ -216,14 +225,24 @@ skit file <path> [--session id] a file some session touched: there or gone, and 
                                --text prints it. Only files a session touched are ever read
 skit annotate <id>             pin, tag or note a session (--pin, --tag, --note turn:3='…'); with no flags, show what is there
 skit overview [-p text]        every session added up from the index: totals, by project, by day, tools, models, time
-skit now [--minutes N]         sessions at work: what each is doing at this moment (the model, a tool, waiting for you),
-                               and when its prompt cache expires; reads the end of each transcript, never all of it
-skit primitives [kind [name]]  skills, agents, commands, connectors, hooks, plugins, memory files: where each is defined,
-                               how much the archived sessions used it, what is there and never used; --days N, --unused
+skit now [--minutes N]         sessions at work across Claude Code and Antigravity (and synced Macs): what each is doing
+                               at this moment, its focus, and when its prompt cache expires; --origin <host>, --local
+skit primitives [kind [name]]  skills, agents, commands, connectors, hooks, plugins, instructions, memory across Claude
+                               Code and Antigravity: where each is defined, how much it is used; --days N, --unused
 skit claude [--root dir]       how Claude Code is set up here, read-only: each settings layer and the value that wins,
                                experiments, feature flags, memory files, skills; keys and tokens are never printed
-skit archive [id...]           copy sessions losslessly into ~/.sessionkit/archive (raw JSONL, zstd) and index them for search;
-                               --verify checks every copy against the index and changes nothing
+skit antigravity               how Google Antigravity is set up here, read-only: active daemons, installed plugins, MCP
+                               servers (redacted), mapped workspaces and global instructions
+skit artifacts [<id> [name]]   Antigravity deliverables (brain/<id>/* plans, reports, Mermaid diagrams, HTML, images)
+                               across archived and live sessions
+skit archive [id...]           copy sessions losslessly into ~/.sessionkit/archive (raw JSONL, zstd) and index them;
+                               --from <path> [--origin <host>] imports from another Mac's backup; --verify checks copies
+skit recover [--check] [id...] recover server-retained sessions via isolated `claude --teleport` runs without touching
+                               credentials, coalescing teleported blocks and reconciling superseded partial pulls
+skit forget <id> [--yes]       purge a session from archive, SQLite/FTS5 index, vectors and annotations, and record a
+                               tombstone so background sweeps skip it (--undo to allow re-archiving)
+skit sync <subcommand>         sync with a self-hosted skitd vault (`setup`, `status`, `run`, `pull`, `disable`)
+skit mcp                       run the Model Context Protocol server over stdio (powers the Antigravity plugin & MCP App)
 skit search <words> [--kind K] find turns across archived sessions; a query of ids or codes weighs exact words more;
                                --mode meaning ranks by what the text says, shared words or not (after `skit embed`), and
                                says so when nothing is close; --mode hybrid lists those first and the keyword hits after;
@@ -246,20 +265,32 @@ replaced, the fuller copy stays beside the new one as `<copy>.prev-<time>`
 
 </details>
 
+## Multi-Mac Sync, Remote Vault (`skitd`) & Agent Plugin
+
+- **Self-hosted vault & mobile `Now` (`skitd`):** Run `skitd` in Docker on a Raspberry Pi, NAS, or home server to keep a
+  backed-up vault across multiple Macs (pushing 100% of archives and `fp16[768]` vectors while pulling a rolling window
+  such as the last 90 days) and check live `Now` cards or vaulted transcripts from your phone over LAN/VPN. Full setup
+  guide: [`docs/skitd.md`](docs/skitd.md).
+- **MCP server & Antigravity plugin:** `plugins/skit` packages `skit mcp` (stdio MCP server + interactive inline MCP App
+  UI and `skit` skill) so agents inside Antigravity or any MCP host can search past sessions, inspect
+  summaries/chapters, and open deliverables directly.
+
 ## How it is built
 
-One engine, several faces. `sessionkit` is a Go engine that reads, archives, indexes and searches; `skit` is its command
-line; `skit serve` is the same operations over a Unix socket; SessionVisualizer is a SwiftUI app that talks only to that
-socket and never parses a transcript itself. The command line came first on purpose: whatever the app can show, an agent
-can ask for.
+One engine, several faces. `sessionkit` is a Go engine that reads, archives, indexes, searches and syncs; `skit` is its
+command line and MCP server; `skit serve` is the same operations over a Unix socket; `skitd` is the self-hosted remote
+vault and web UI; SessionVisualizer is a SwiftUI app that talks only to `skit serve`'s socket and never parses a
+transcript itself. The command line came first on purpose: whatever the app can show, an agent can ask for.
 
-| Path                        | What                                                                 |
-| --------------------------- | -------------------------------------------------------------------- |
-| `cmd/skit`, `internal/cli`  | The command line: parse, call the engine, print.                     |
-| `sessionkit/`               | The engine: transcripts, stats, the archive, search, the service.    |
-| `client/SessionVisualizer/` | The Mac app, a Swift package with no dependencies.                   |
-| `test/integration/`         | The end-to-end suite: the real binary in a throwaway home.           |
-| `docs/`                     | The source of truth: tenets, principles, the plan, what was decided. |
+| Path                        | What                                                                           |
+| --------------------------- | ------------------------------------------------------------------------------ |
+| `cmd/skit`, `internal/cli`  | The command line and stdio MCP entrypoint.                                     |
+| `cmd/skitd`                 | Self-hosted remote vault daemon, live `Now` hub, web UI, and Dockerfile.       |
+| `sessionkit/`               | The engine: Claude & Antigravity transcripts, stats, archive, search, sync.    |
+| `client/SessionVisualizer/` | The Mac app, a Swift package with no external dependencies (Mermaid/HTML/App). |
+| `plugins/skit/`             | Antigravity plugin bundle (`skit mcp` + inline MCP App UI + skill).            |
+| `test/integration/`         | The end-to-end suite: the real binary in a throwaway home.                     |
+| `docs/`                     | The source of truth: tenets, principles, ADRs, `skitd` guide, format specs.    |
 
 Where to read next:
 
@@ -267,7 +298,11 @@ Where to read next:
 - [`docs/architecture.md`](docs/architecture.md) and [`docs/design-principles.md`](docs/design-principles.md): how it is
   put together and why.
 - [`docs/plan-v0.md`](docs/plan-v0.md): what is done and what is next.
-- [`docs/`](docs/README.md): everything else, including what is known about Claude Code's transcript format.
+- [`docs/skitd.md`](docs/skitd.md): self-hosting `skitd` with Docker Compose and syncing across Macs and mobile.
+- [`docs/antigravity.md`](docs/antigravity.md): how Antigravity transcripts, checkpoints, deliverables and swarms map
+  into the engine.
+- [`docs/`](docs/README.md): everything else, including what is known about Claude Code's and Antigravity's transcript
+  formats.
 
 ## Contributing
 
@@ -276,4 +311,5 @@ and what must never be committed (anyone's real sessions).
 
 ## License
 
-[MIT](LICENSE). Claude and Claude Code are trademarks of Anthropic; this project is independent of it.
+[MIT](LICENSE). Claude and Claude Code are trademarks of Anthropic; Antigravity and Gemini are trademarks of Google;
+this project is independent of both.

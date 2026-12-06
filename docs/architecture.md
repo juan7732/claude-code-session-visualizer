@@ -4,7 +4,8 @@ skit follows the tool-first pattern (`engineering/practices/tool-first-ai-develo
 day one, over an engine library, with more faces added as they earn their place.
 
 ```
-cmd/skit          binary entry: version wiring, exit code
+cmd/skit          binary entry: CLI + Unix-socket server + stdio MCP server
+cmd/skitd         self-hosted remote vault daemon, multi-machine live Now hub, and token-protected web UI (skitd.md)
 internal/cli      Cobra commands. Parse flags → call sessionkit → print. --json on every read command.
 sessionkit/       the engine (import path …/sessionkit/<pkg>). No printing, no flags, no env reads.
   antigravity     discover Antigravity data ($ANTIGRAVITY_APP_DATA_DIR or ~/.gemini/antigravity, $GEMINI_CONFIG_DIR or
@@ -44,11 +45,17 @@ sessionkit/       the engine (import path …/sessionkit/<pkg>). No printing, no
                   tool call, compactions marked
   service         the launchd agent that runs `skit serve` from login on: install, uninstall, status
                   (decisions/0009-background-agent.md)
+  mcp             JSON-RPC 2.0 Model Context Protocol server over stdio (`skit mcp`) + interactive inline MCP App HTML
+                  explorer (`plugins/skit/`)
+  sync            opt-in cross-device sync client (`skit sync`, Keychain token storage, asymmetric push-all / rolling
+                  pull-window, vector & annotation merge) and `skitd` HTTP vault + live multi-machine Now hub
+                  (decisions/0013-skitd-and-cross-device-sync.md)
   serve           HTTP on a Unix socket ($SKIT_HOME/skit.sock), routes under /v0/, same JSON as --json; the same engine
                   functions the CLI calls (archive.List/Resolve/Document, stats, search, Ingest). Requests run
                   concurrently over cached sessions (256 MiB of transcripts, dropped after ten idle minutes). Watches
-                  ~/.claude/projects with fsnotify and archives a session once its transcript settles; sweeps
-                  every session at start and hourly for what changed while nothing was running.
+                  ~/.claude/projects and ~/.gemini/antigravity/brain with fsnotify and archives a session once its
+                  transcript settles; sweeps at start and hourly; optionally syncs archives and pushes live Now state
+                  to `skitd`.
 client/SessionVisualizer   (M7 onwards) the native macOS app, a Swift package: SkitKit (HTTP/1.0 over the Unix socket,
                            typed /v0 client, models) and the SwiftUI app. Talks only to `skit serve`
                            (decisions/0010-client-transport.md). build.sh makes the signed bundle with skit in
