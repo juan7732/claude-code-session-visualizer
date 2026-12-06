@@ -146,8 +146,9 @@ var (
 	// DECISION: paths in shell commands are found by extension, not by parsing
 	// the shell. It misses extensionless files and can match a URL path; both
 	// are acceptable for "which files did this session work on".
-	pathInCommand = regexp.MustCompile(`(?:~/|\.{0,2}/)?(?:[\w.@-]+/)+[\w.@-]+\.(?:md|py|go|js|mjs|css|html|json|jsonl|toml|swift|sh|txt|yaml|yml|png|sql|ts|tsx|rs|c|h|plist|mod|sum|cfg)\b`)
-	noisePath     = regexp.MustCompile(`/tmp/|/\.claude/|node_modules|/scratchpad/|/\.system_generated/|/brain/[^/]+/(?:scratch|\.user_uploaded)/`)
+	pathInCommand     = regexp.MustCompile(`(?:~/|\.{0,2}/)?(?:[\w.@-]+/)+[\w.@-]+\.(?:md|py|go|js|mjs|css|html|json|jsonl|toml|swift|sh|txt|yaml|yml|png|sql|ts|tsx|rs|c|h|plist|mod|sum|cfg)\b`)
+	noisePath         = regexp.MustCompile(`/tmp/|/\.claude/|node_modules|/scratchpad/|/\.system_generated/|/brain/[^/]+/(?:scratch|\.user_uploaded)/`)
+	brainArtifactPath = regexp.MustCompile(`/brain/[^/]+/[^/.][^/]*$`)
 	// DECISION: a commit is a `git commit` at a command position in a Bash
 	// call that succeeded. Agents commit quietly (`git commit -qm … && git log
 	// --oneline | head -1`), so git's own "[main 2b4b1ec] Subject" line is
@@ -387,7 +388,7 @@ func (s *Session) Relations() *Relations {
 	turnsOf := map[string]map[int]bool{}
 	touch := func(c *ToolCall, path, mode string) {
 		path = strings.TrimPrefix(path, "./")
-		if path == "" || noisePath.MatchString(path) {
+		if path == "" || (noisePath.MatchString(path) && !brainArtifactPath.MatchString(path)) {
 			return
 		}
 		f := files[path]
