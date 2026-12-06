@@ -38,6 +38,7 @@ enum AppActions {
         out.append(AppAction(title: "Go to Stats") { window.page = .stats })
         out.append(AppAction(title: "Go to Primitives") { window.page = .primitives })
         out.append(AppAction(title: "Go to Artifacts") { window.page = .artifacts })
+        out.append(AppAction(title: "Go to Harnesses") { window.page = .claude })
         out.append(AppAction(title: "Compare Sessions…", enabled: store.sessions.count > 1) { window.showCompare(in: store) })
         out.append(AppAction(title: "Find in This Session", shortcut: "⌘F", enabled: id != nil) { find(window) })
         out.append(AppAction(title: "Export Session as Markdown…", shortcut: "⇧⌘E", enabled: session != nil) {

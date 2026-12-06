@@ -654,6 +654,61 @@ func (a *Archive) copyAntigravityCompanion(l catalog.Located, s *transcript.Sess
 				}
 			}
 		}
+		// 4b. User-uploaded prompt images under brain/<id>/.user_uploaded/* (issue #22).
+		if upEntries, uerr := os.ReadDir(filepath.Join(brainDir, ".user_uploaded")); uerr == nil {
+			for _, e := range upEntries {
+				if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+					continue
+				}
+				srcFile := filepath.Join(brainDir, ".user_uploaded", e.Name())
+				st, serr := os.Lstat(srcFile)
+				if serr != nil || !st.Mode().IsRegular() || st.Size() > maxArtifactArchiveBytes {
+					continue
+				}
+				k, cerr := copyPreservingLarger(srcFile, filepath.Join(dst, "user_uploaded", e.Name()))
+				if k != "" {
+					kept = append(kept, k)
+				}
+				if cerr != nil {
+					return kept, cerr
+				}
+			}
+		}
+	}
+
+	// 4c. External screenshots read via read_file/view_file in main session or subagents (issue #22).
+	mirrorReadImages := func(sess *transcript.Session, agent string) error {
+		if sess == nil {
+			return nil
+		}
+		for _, c := range sess.ToolCalls {
+			p := transcript.ToolImagePath(c)
+			if p == "" || !filepath.IsAbs(p) {
+				continue
+			}
+			st, serr := os.Lstat(p)
+			if serr != nil || !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > maxArtifactArchiveBytes {
+				continue
+			}
+			ext := strings.ToLower(filepath.Ext(p))
+			stem := transcript.ArchiveMediaKey(agent, c.ID)
+			k, cerr := copyPreservingLarger(p, filepath.Join(dst, "media", stem+ext))
+			if k != "" {
+				kept = append(kept, k)
+			}
+			if cerr != nil {
+				return cerr
+			}
+		}
+		return nil
+	}
+	if merr := mirrorReadImages(s, ""); merr != nil {
+		return kept, merr
+	}
+	for _, sa := range s.Subagents {
+		if merr := mirrorReadImages(sa.Session, sa.AgentID); merr != nil {
+			return kept, merr
+		}
 	}
 
 	// 5. Child subagent conversations: subagents/agent-<child-id>.jsonl.zst + .meta.json

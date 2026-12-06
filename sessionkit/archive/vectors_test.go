@@ -156,6 +156,29 @@ func TestEmbedLeavesToolOutputToKeywordSearch(t *testing.T) {
 	}
 }
 
+func TestEmbedCutsProseToolOutputsAndSkipsCodeAndJSON(t *testing.T) {
+	proseHelp := "Usage:\n  skit forget <id> [flags]\n\nforget removes one session permanently from both the raw compressed archive and the SQLite index, rebuilding full-text search and vacuuming free pages so no residue remains on disk.\n\nFlags:\n  --dry-run   report the files and byte counts without deleting anything\n"
+	proseDoc := "     1→# Architecture Overview\n     2→\n     3→The session archive stores raw transcripts compressed with Zstandard beside a rebuildable SQLite index. Every read command inspects the archive without mutating live harness directories.\n"
+	goCode := "     1→package main\n     2→func main() {\n     3→\tif err := run(os.Args[1:]); err != nil { os.Exit(1) }\n     4→\tm := map[string]int{\"alpha\": 1, \"beta\": 2}\n     5→\tfmt.Println(m[\"alpha\"])\n     6→}\n"
+	jsonBlob := `{"sessions":[{"id":"123","actions":42,"tool_calls":19,"models":[{"name":"claude","count":4}]}]}`
+
+	if len(embed.ProseToolChunks("Bash", proseHelp, embed.MaxChunkRunes)) == 0 {
+		t.Fatal("expected --help prose tool output to produce vector chunks")
+	}
+	if len(embed.ProseToolChunks("Read", proseDoc, embed.MaxChunkRunes)) == 0 {
+		t.Fatal("expected markdown Read tool output to produce vector chunks")
+	}
+	if got := embed.ProseToolChunks("Read", goCode, embed.MaxChunkRunes); len(got) != 0 {
+		t.Fatalf("expected Go source code to produce 0 vector chunks, got %d", len(got))
+	}
+	if got := embed.ProseToolChunks("Bash", jsonBlob, embed.MaxChunkRunes); len(got) != 0 {
+		t.Fatalf("expected JSON blob to produce 0 vector chunks, got %d", len(got))
+	}
+	if got := embed.ProseToolChunks("Grep", proseDoc, embed.MaxChunkRunes); len(got) != 0 {
+		t.Fatalf("expected Grep output to stay keyword-only, got %d", len(got))
+	}
+}
+
 func TestEmbedStoppedEarlyKeepsWhatLanded(t *testing.T) {
 	_, l := seedProse(t)
 	a, err := OpenAt(t.TempDir())

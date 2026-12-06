@@ -17,6 +17,7 @@ struct ChaptersCard: View {
                 Text("CHAPTERS").font(.caps).tracking(0.9).foregroundStyle(palette.muted)
                 Text("\(doneCount) of \(chapters.count) done").font(.label(11.5)).foregroundStyle(palette.muted)
                 Spacer()
+                Text("bar = active model + tool time").font(.system(size: 11)).foregroundStyle(palette.muted)
             }
             VStack(spacing: 0) {
                 ForEach(chapters) { chapter in
@@ -79,6 +80,7 @@ private struct ChapterRow: View {
             }
             Spacer(minLength: 8)
             if started {
+                let sharePct = Int((min(1, chapter.seconds / maxSeconds) * 100).rounded())
                 GeometryReader { geo in
                     let w = max(3, geo.size.width * CGFloat(min(1, chapter.seconds / maxSeconds)))
                     ZStack(alignment: .leading) {
@@ -88,9 +90,10 @@ private struct ChapterRow: View {
                     .frame(maxHeight: .infinity)
                 }
                 .frame(width: 72, height: 12)
-                HStack(spacing: 8) {
-                    Text(SessionModel.duration(chapter.seconds)).frame(width: 52, alignment: .trailing)
-                    Text("\(chapter.actions)a").frame(width: 32, alignment: .trailing)
+                .help("Active duration relative to the longest chapter (\(sharePct)%), colored by step status (\(chapter.status.replacingOccurrences(of: "_", with: " ")))")
+                HStack(spacing: 10) {
+                    Text(SessionModel.duration(chapter.seconds) + " active").frame(width: 84, alignment: .trailing)
+                    Text("\(chapter.actions) action\(chapter.actions == 1 ? "" : "s")").frame(width: 72, alignment: .trailing)
                     Text("out " + Format.tokens(chapter.outputTokens)).frame(width: 64, alignment: .trailing)
                     if let cost = chapter.costUsd {
                         Text(Format.money(cost)).frame(width: 48, alignment: .trailing)
@@ -108,7 +111,9 @@ private struct ChapterRow: View {
         .onHover { hover = $0 }
         .onTapGesture(count: 2, perform: reveal)
         .onTapGesture(perform: select)
-        .help(started ? "Actions \(chapter.startAction)–\(chapter.endAction) · Click to inspect, double-click to open in Transcript" : "Pending step")
+        .help(started
+              ? "\(SessionModel.duration(chapter.seconds)) of active model + tool time across \(chapter.actions) action\(chapter.actions == 1 ? "" : "s") (#\(chapter.startAction)–#\(chapter.endAction)) · Click to inspect, double-click to open in Transcript"
+              : "Pending step (no actions recorded yet)")
     }
 }
 

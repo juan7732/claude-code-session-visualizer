@@ -216,6 +216,7 @@ chmod +x "$work/bin/ps" "$work/bin/lsof"
 mkdir -p "$ag_dir/daemon"
 printf '{"pid":%s,"httpPort":55123,"lsVersion":"1.22.4","csrfToken":"never-recorded"}\n' "$pid" > "$ag_dir/daemon/hub_55123.json"
 get "/v0/now?minutes=600" now.json
+get /v0/antigravity antigravity.json
 rm -rf "$home/.claude/sessions" "$home/.claude/ide" "$ag_dir/daemon"
 get "/v0/primitives?kind=skill&name=deploy" primitive.json
 get "/v0/sessions/$ag_id" document-antigravity.json
@@ -250,9 +251,14 @@ def pin(v):
     if isinstance(v, dict):
         return {k: ("2026-11-10T12:00:00Z" if k in ("modified", "updated_at") and isinstance(x, str) else pin(x)) for k, x in v.items()}
     return [pin(x) for x in v] if isinstance(v, list) else v
-for name in ("claude.json", "primitives.json", "primitive.json", "artifacts.json", "session-artifacts.json", "artifact-plan.json"):
+for name in ("claude.json", "antigravity.json", "primitives.json", "primitive.json", "artifacts.json", "session-artifacts.json", "artifact-plan.json"):
     p = out / name
     p.write_text(json.dumps(pin(json.loads(p.read_text())), indent=2) + "\n")
+p = out / "antigravity.json"
+doc = json.loads(p.read_text())
+for i, d in enumerate(doc.get("daemons", [])):
+    d["pid"] = 5200 + i
+p.write_text(json.dumps(doc, indent=2) + "\n")
 # "Now" is told from the clock, the files' times and two process ids: pin them.
 p = out / "now.json"
 doc = json.loads(p.read_text())

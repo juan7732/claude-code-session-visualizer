@@ -15,10 +15,14 @@
       "name": "deploy",
       "description": "Ship it, for every project",
       "installed": true,
+      "harnesses": [
+        "claude"
+      ],
       "order": "user-first",
       "definitions": [
         {
           "scope": "user",
+          "harness": "claude",
           "path": "/fixture/home/.claude/skills/deploy/SKILL.md",
           "description": "Ship it, for every project",
           "bytes": 68,
@@ -28,6 +32,7 @@
         },
         {
           "scope": "project",
+          "harness": "claude",
           "where": "/fixture/home/proj",
           "path": "/fixture/home/proj/.claude/skills/deploy/SKILL.md",
           "description": "Ship this project",
@@ -70,6 +75,7 @@
       "sessions": [
         {
           "session": "dddddddd-0000-0000-0000-000000000004",
+          "harness": "claude",
           "title": "Deploy to staging",
           "project": "-Users-me-work",
           "cwd": "/fixture/home/proj",

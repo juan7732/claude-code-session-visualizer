@@ -223,6 +223,7 @@ import Testing
         #expect(overview.totals.costUsd != nil && overview.totals.pricedSessions == (hasAG ? 4 : 3) && overview.totals.unknownCostSessions == 0)
         let day = try #require(overview.days.first)
         #expect(day.day.count == 10 && !day.sessions.isEmpty)
+        #expect(overview.days.contains { $0.seconds > 0 } && !overview.hours.isEmpty)
         #expect(abs(overview.time.wall - (overview.time.waitingForYou + overview.time.waitingForBackground + overview.time.seconds)) < 0.01)
         // A session's row carries what the overview adds up.
         let row = try #require(rows.first { $0.id.hasPrefix("aaaaaaaa") })
@@ -248,6 +249,9 @@ import Testing
         #expect(full.flags[0].inExperiment == true && full.flags[1].value.compact == "2.5" && full.flagsCachedAt != nil)
         #expect(full.projects[0].mcpServers == ["notes"] && full.skills[0].uses == 7 && full.skills[0].onDisk == false)
         #expect(full.state?["numStartups"]?.compact == "41" && full.identity?["userID"] == "set")
+        let ag = try decode(AntigravitySnapshot.self, "antigravity.json")
+        #expect(ag.exists && ag.conversations >= 1 && ag.daemons.first?.lsVersion == "1.22.4")
+        #expect(ag.projects.first?.folders == ["/Users/me/work"])
     }
 
     /// `skit now`: the sessions at work, each with what it is doing and its prompt cache.

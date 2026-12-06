@@ -32,7 +32,7 @@ struct Rail: View {
             RailItem(symbol: "chart.bar", label: "Stats", active: window.page == .stats) { window.page = .stats }
             RailItem(symbol: "doc.richtext", label: "Artifacts", active: window.page == .artifacts) { window.page = .artifacts }
             RailItem(symbol: "puzzlepiece.extension", label: "Primitives", active: window.page == .primitives) { window.page = .primitives }
-            RailItem(symbol: "asterisk", label: "Claude", active: window.page == .claude) { window.page = .claude }
+            RailItem(symbol: "slider.horizontal.2.square", label: "Harnesses", active: window.page == .claude) { window.page = .claude }
             Spacer()
             RailItem(symbol: "gearshape", label: "Settings", active: false) { openSettings() }
         }

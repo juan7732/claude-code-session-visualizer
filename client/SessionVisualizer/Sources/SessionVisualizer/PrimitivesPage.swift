@@ -21,12 +21,21 @@ struct PrimitivesPage: View {
                 .padding(.horizontal, 28).padding(.top, 22).padding(.bottom, 12)
                 .frame(maxWidth: .infinity)
             if case .loaded(let report) = loaded {
-                let rows = PrimitivesContent.rows(report, kind: state.kind, filter: state.filter, unusedOnly: state.unusedOnly, sort: state.sort, ascending: state.ascending)
+                let rows = PrimitivesContent.rows(
+                    report,
+                    kind: state.kind,
+                    harness: state.harness,
+                    filter: state.filter,
+                    unusedOnly: state.unusedOnly,
+                    hideBuiltIns: state.hideBuiltIns,
+                    sort: state.sort,
+                    ascending: state.ascending
+                )
                 let selected = rows.first { $0.name == state.selected[state.kind] } ?? rows.first
                 HStack(alignment: .top, spacing: 14) {
                     list(rows, report, state, selected: selected)
                     if let selected {
-                        PrimitiveDetail(item: selected, days: state.period.days)
+                        PrimitiveDetail(item: selected, days: state.period.days, state: state)
                             .frame(width: 390)
                             .id(selected.id)
                     }
@@ -43,14 +52,19 @@ struct PrimitivesPage: View {
 
     @ViewBuilder private func header(_ loaded: Loadable<PrimitivesReport>?, _ state: PrimitivesState) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("What Claude Code is extended with").font(.display(28))
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text("What your harnesses are extended with").font(.display(28))
+                Spacer()
+                HarnessFilterBar(selection: Binding(get: { state.harness }, set: { state.harness = $0 }))
+            }
             switch loaded {
             case .loaded(let report):
                 Text(PrimitivesContent.stamp(report)).font(.system(size: 13)).foregroundStyle(palette.muted)
                 HStack(spacing: 12) {
                     Picker("Kind", selection: Binding(get: { state.kind }, set: { state.kind = $0 })) {
                         ForEach(report.kinds, id: \.kind) { kind in
-                            Text("\(PrimitivesContent.title(kind.kind)) \(kind.items)").tag(kind.kind)
+                            let count = PrimitivesContent.kindCount(report, kind: kind.kind, harness: state.harness, hideBuiltIns: state.hideBuiltIns)
+                            Text("\(PrimitivesContent.title(kind.kind)) \(count)").tag(kind.kind)
                         }
                     }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
@@ -65,16 +79,18 @@ struct PrimitivesPage: View {
                         .toggleStyle(.checkbox).font(.system(size: 12.5))
                         .disabled(!PrimitivesContent.countsUnused(state.kind))
                         .help(PrimitivesContent.countsUnused(state.kind) ? "Keep what is installed or was on offer to a session, and was not used in the period" : "Not told for this kind: a hook that runs quietly leaves no trace, and a plugin is used through what it brings")
-                    if let count = report.kinds.first(where: { $0.kind == state.kind }) {
-                        Text(PrimitivesContent.summary(count)).font(.system(size: 12.5)).foregroundStyle(palette.muted)
-                    }
+                    Toggle("Hide built-ins", isOn: Binding(get: { state.hideBuiltIns }, set: { state.hideBuiltIns = $0 }))
+                        .toggleStyle(.checkbox).font(.system(size: 12.5))
+                        .help("Hide bundled Claude Code agents and Antigravity builtin/skills so user, project, and plugin definitions stand out")
+                    let summary = PrimitivesContent.filteredSummary(report, kind: state.kind, harness: state.harness, hideBuiltIns: state.hideBuiltIns)
+                    Text(summary).font(.system(size: 12.5)).foregroundStyle(palette.muted)
                     Spacer()
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(palette.muted)
                         TextField("Filter by name, place or description", text: Binding(get: { state.filter }, set: { state.filter = $0 }))
                             .textFieldStyle(.plain).font(.system(size: 12.5))
                     }
-                    .padding(.horizontal, 10).padding(.vertical, 6).frame(width: 260)
+                    .padding(.horizontal, 10).padding(.vertical, 6).frame(width: 250)
                     .background(palette.panel, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
             case .failed(let why):
@@ -91,7 +107,7 @@ struct PrimitivesPage: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ListHeader(state: state, columns: PrimitivesContent.columns(state.kind))
                 if rows.isEmpty {
-                    Text(PrimitivesContent.nothing(kind: state.kind, filtered: !state.filter.isEmpty || state.unusedOnly))
+                    Text(PrimitivesContent.nothing(kind: state.kind, filtered: !state.filter.isEmpty || state.unusedOnly || state.hideBuiltIns || state.harness != .all))
                         .font(.system(size: 12.5)).foregroundStyle(palette.muted).padding(.horizontal, 8).padding(.vertical, 14)
                 }
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
@@ -161,10 +177,14 @@ private struct ListRow: View {
         let used = item.usage.calls > 0
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                HStack(spacing: 7) {
+                HStack(spacing: 6) {
                     // A path is told apart by its end, a name by its start.
                     Text(PrimitivesContent.name(item)).font(.system(size: 12.5, weight: .semibold)).lineLimit(1).truncationMode(item.kind == "instructions" ? .head : .tail)
                         .foregroundStyle(used || !PrimitivesContent.countsUnused(item.kind) ? palette.ink : palette.ink2)
+                    ForEach(PrimitivesContent.harnesses(of: item), id: \.self) { h in
+                        HarnessBadge(harness: h, compact: true)
+                    }
+                    if item.builtIn == true { Badge(text: "built in", color: palette.muted) }
                     if item.definitions.count > 1 { Badge(text: "\(item.definitions.count) places", color: palette.accent) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -199,6 +219,7 @@ private struct PrimitiveDetail: View {
     @Environment(\.palette) private var palette
     var item: PrimitivesReport.Item
     var days: Int?
+    var state: PrimitivesState
 
     var body: some View {
         let key = AppStore.primitiveKey(kind: item.kind, name: item.name, days: days)
@@ -229,6 +250,9 @@ private struct PrimitiveDetail: View {
             Text(PrimitivesContent.name(item)).font(.display(19)).lineLimit(3).truncationMode(.middle).textSelection(.enabled)
             HStack(spacing: 6) {
                 Badge(text: PrimitivesContent.singular(item.kind), color: palette.accent)
+                ForEach(PrimitivesContent.harnesses(of: item), id: \.self) { h in
+                    HarnessBadge(harness: h, compact: true)
+                }
                 if item.builtIn == true { Badge(text: "built in", color: palette.muted) }
                 if !item.installed && item.builtIn != true { Badge(text: "not on disk", color: palette.muted) }
                 if PrimitivesContent.unused(item) { Badge(text: item.lastUsedAt == nil ? "never used" : "not used in this period", color: palette.muted) }
@@ -252,10 +276,34 @@ private struct PrimitiveDetail: View {
                     }
                 }
             }
-            if usage.days.count > 1 {
-                let bars = PrimitivesContent.bars(usage.days)
-                DayBars(values: bars.values).frame(height: 34)
-                Text("\(bars.from) to \(bars.to), \(bars.weekly ? "a bar a week" : "a bar a day")").font(.system(size: 11)).foregroundStyle(palette.muted)
+            if !usage.days.isEmpty {
+                let bars = PrimitivesContent.bars(usage.days, granularity: state.barGranularity)
+                if bars.values.count > 1 || state.barGranularity != .auto {
+                    HStack(spacing: 6) {
+                        Text(bars.from == bars.to ? bars.from : "\(bars.from) to \(bars.to)")
+                            .font(.system(size: 11)).foregroundStyle(palette.muted)
+                        Spacer()
+                        HStack(spacing: 2) {
+                            ForEach(PrimitivesBarGranularity.allCases) { g in
+                                Button {
+                                    state.barGranularity = g
+                                } label: {
+                                    Text(g.title)
+                                        .font(.system(size: 10, weight: state.barGranularity == g ? .semibold : .regular))
+                                        .padding(.horizontal, 5).padding(.vertical, 2)
+                                        .background(state.barGranularity == g ? palette.accentSoft : .clear, in: RoundedRectangle(cornerRadius: 4))
+                                        .foregroundStyle(state.barGranularity == g ? palette.accent : palette.muted)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(1.5)
+                        .background(palette.panel2, in: RoundedRectangle(cornerRadius: 5))
+                    }
+                    DayBars(values: bars.values).frame(height: 36)
+                    Text(bars.weekly ? "a bar a week (\(bars.values.count)w)" : "a bar a day (\(bars.values.count)d)")
+                        .font(.system(size: 11)).foregroundStyle(palette.muted)
+                }
             }
             ForEach(PrimitivesContent.notes(item), id: \.self) { note in
                 Text(note).font(.system(size: 11.5)).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
@@ -333,6 +381,9 @@ private struct DefinitionRow: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Text(PrimitivesContent.scope(definition, kind: item.kind)).font(.system(size: 12.5, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                if let h = definition.harness {
+                    HarnessBadge(harness: h, compact: true)
+                }
                 if item.definitions.count > 1, first, item.order != "merged" { Badge(text: "comes first", color: palette.ok) }
                 Spacer(minLength: 4)
                 if let calls = definition.calls, calls > 0 {
@@ -370,7 +421,12 @@ private struct SessionRow: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(use.title.isEmpty ? Format.shortID(use.session) : use.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                HStack(spacing: 6) {
+                    Text(use.title.isEmpty ? Format.shortID(use.session) : use.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                    if let h = use.harness {
+                        HarnessBadge(harness: h, compact: true)
+                    }
+                }
                 Text(PrimitivesContent.line(use, kind: kind)).font(.system(size: 11.5)).foregroundStyle(palette.muted).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -482,11 +538,46 @@ nonisolated enum PrimitivesContent {
         ownFile(item.kind) ? item.definitions.first?.lines : nil
     }
 
+    static func harnesses(of item: PrimitivesReport.Item) -> [String] {
+        if !item.harnesses.isEmpty { return item.harnesses }
+        let fromDefs = Array(Set(item.definitions.compactMap(\.harness))).sorted()
+        return fromDefs.isEmpty ? ["claude"] : fromDefs
+    }
+
+    static func matchesHarness(_ item: PrimitivesReport.Item, _ filter: HarnessFilter) -> Bool {
+        if filter == .all { return true }
+        return harnesses(of: item).contains { filter.matches($0) }
+    }
+
+    static func kindCount(_ report: PrimitivesReport, kind: String, harness: HarnessFilter, hideBuiltIns: Bool) -> Int {
+        if harness == .all, !hideBuiltIns, let k = report.kinds.first(where: { $0.kind == kind }) {
+            return k.items
+        }
+        return report.items.filter {
+            $0.kind == kind && matchesHarness($0, harness) && (!hideBuiltIns || $0.builtIn != true)
+        }.count
+    }
+
+    static func filteredSummary(_ report: PrimitivesReport, kind: String, harness: HarnessFilter, hideBuiltIns: Bool) -> String {
+        if harness == .all, !hideBuiltIns, let count = report.kinds.first(where: { $0.kind == kind }) {
+            return summary(count)
+        }
+        let matching = report.items.filter {
+            $0.kind == kind && matchesHarness($0, harness) && (!hideBuiltIns || $0.builtIn != true)
+        }
+        let installed = matching.filter(\.installed).count
+        let usedCount = matching.filter { $0.usage.calls > 0 }.count
+        let unusedCount = matching.filter { unused($0) }.count
+        var parts = ["\(installed) installed", "\(usedCount) used"]
+        if countsUnused(kind) { parts.append("\(unusedCount) there and not used") }
+        return parts.joined(separator: " · ")
+    }
+
     /// The items of a kind. As the page opens: the most used first, then what more sessions had on
     /// offer, then by name. By a column: in that column's order, the opening order among equals; an
     /// item with nothing in the column (no file, never used) comes last whichever way the order runs.
-    static func rows(_ report: PrimitivesReport, kind: String, filter: String, unusedOnly: Bool,
-                     sort: PrimitivesColumn = .uses, ascending: Bool = false) -> [PrimitivesReport.Item] {
+    static func rows(_ report: PrimitivesReport, kind: String, harness: HarnessFilter = .all, filter: String, unusedOnly: Bool,
+                     hideBuiltIns: Bool = false, sort: PrimitivesColumn = .uses, ascending: Bool = false) -> [PrimitivesReport.Item] {
         let needle = filter.trimmingCharacters(in: .whitespaces).lowercased()
         func opening(_ a: PrimitivesReport.Item, _ b: PrimitivesReport.Item) -> Bool {
             if a.usage.calls != b.usage.calls { return a.usage.calls > b.usage.calls }
@@ -510,7 +601,7 @@ nonisolated enum PrimitivesContent {
         }
         func words(_ item: PrimitivesReport.Item) -> String { column == .name ? name(item) : place(item) }
         return report.items
-            .filter { $0.kind == kind && (!unusedOnly || unused($0)) }
+            .filter { $0.kind == kind && matchesHarness($0, harness) && (!hideBuiltIns || $0.builtIn != true) && (!unusedOnly || unused($0)) }
             .filter { item in
                 needle.isEmpty || ([item.name, item.title ?? "", item.description ?? "", place(item)] + item.definitions.compactMap(\.path)).contains { $0.lowercased().contains(needle) }
             }
@@ -534,7 +625,7 @@ nonisolated enum PrimitivesContent {
     static func stamp(_ report: PrimitivesReport) -> String {
         let sessions = PrimitivesContent.count(report.sessions, "session")
         let period = report.since.map { "active since " + Format.dateTime($0) } ?? "kept here"
-        return "Where each skill, agent, command, connector, hook and memory file is defined, and how much the \(sessions) \(period) used it. Read-only."
+        return "Across Claude Code and Antigravity: where each skill, agent, command, connector, hook, plugin, instruction, and memory file is defined, and how much the \(sessions) \(period) used it. Read-only."
     }
 
     /// "19 installed · 4 used · 33 there and not used".
@@ -552,7 +643,7 @@ nonisolated enum PrimitivesContent {
     static func lookedIn(_ report: PrimitivesReport) -> String {
         guard !report.lookedIn.isEmpty else { return "Nothing was found on disk." }
         return "Found in: " + report.lookedIn.map { Format.homeRelative($0) }.joined(separator: ", ")
-            + ". The projects are the ones sessions started in and the ones Claude Code remembers, with the folders up to two levels below them. Use is counted from archived sessions."
+            + ". Includes Claude Code (~/.claude, .claude/, CLAUDE.md) and Antigravity (~/.gemini/config, ~/.gemini/antigravity, .agents/, GEMINI.md, AGENTS.md) up to two levels below project folders."
     }
 
     /// The name to show: a connector as a person wrote it, a memory file by its path or its file name.
@@ -566,7 +657,13 @@ nonisolated enum PrimitivesContent {
 
     /// Where an item is defined, in a few words; "+1" when in more than one place.
     static func place(_ item: PrimitivesReport.Item) -> String {
-        guard let first = item.definitions.first else { return item.builtIn == true ? "Built into Claude Code" : "Not on disk" }
+        guard let first = item.definitions.first else {
+            if item.builtIn == true {
+                let hs = harnesses(of: item)
+                return hs == ["antigravity"] ? "Built into Antigravity" : "Built into Claude Code"
+            }
+            return "Not on disk"
+        }
         return scope(first, kind: item.kind) + (item.definitions.count > 1 ? " +\(item.definitions.count - 1)" : "")
     }
 
@@ -582,6 +679,7 @@ nonisolated enum PrimitivesContent {
         case "plugin": return "Plugin " + place
         case "project": return "Project " + project
         case "local": return "You, in " + project
+        case "builtin": return definition.harness == "antigravity" ? "Built into Antigravity" : "Built into Claude Code"
         default: return definition.scope
         }
     }
@@ -600,13 +698,15 @@ nonisolated enum PrimitivesContent {
 
     /// When no definition was found.
     static func undefined(_ item: PrimitivesReport.Item) -> String {
-        if item.builtIn == true { return "Built into Claude Code: there is no file for it." }
+        let hs = harnesses(of: item)
+        let owner = hs == ["antigravity"] ? "Antigravity" : "Claude Code"
+        if item.builtIn == true { return "Built into \(owner): there is no user file for it." }
         switch item.kind {
-        case "command": return "No file defines it. Claude Code's own commands (/compact, /model) have none; a command of yours would be gone from where it was."
+        case "command": return "No file defines it. Built-in slash commands (/compact, /model, /swarm) have none; a custom command would be gone from where it was."
         case "connector": return "No configuration names it. An editor's own connector has none; one of yours would have been removed."
         case "hook": return "It ran, and no settings file here configures it: an editor or a plugin added it."
         case "instructions", "memory": return "A session loaded it, and it is not there any more."
-        default: return "No definition was found. It comes with Claude Code, or it was defined somewhere that is gone."
+        default: return "No definition was found. It comes with \(owner), or it was defined somewhere that is gone."
         }
     }
 
@@ -696,8 +796,8 @@ nonisolated enum PrimitivesContent {
         return "\(s / 3600)h \(String(format: "%02d", s % 3600 / 60))m"
     }
 
-    /// The days of use as bars from the first to the last, empty days included; a bar a week when that is more than 120 days.
-    static func bars(_ days: [PrimitivesReport.DayUse]) -> (values: [Int], from: String, to: String, weekly: Bool) {
+    /// The days of use as bars from the first to the last, empty days included; weekly when chosen or when spanning > 120 days.
+    static func bars(_ days: [PrimitivesReport.DayUse], granularity: PrimitivesBarGranularity = .auto) -> (values: [Int], from: String, to: String, weekly: Bool) {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC") ?? .gmt
         let format = DateFormatter()
@@ -708,8 +808,12 @@ nonisolated enum PrimitivesContent {
         let dated = days.compactMap { day in format.date(from: day.day).map { ($0, day.calls) } }.sorted { $0.0 < $1.0 }
         guard let first = dated.first?.0, let last = dated.last?.0 else { return ([], "", "", false) }
         let span = (calendar.dateComponents([.day], from: first, to: last).day ?? 0) + 1
-        let weekly = span > 120
-        var values = [Int](repeating: 0, count: weekly ? (span + 6) / 7 : span)
+        let weekly: Bool = switch granularity {
+        case .auto: span > 120
+        case .daily: false
+        case .weekly: true
+        }
+        var values = [Int](repeating: 0, count: max(1, weekly ? (span + 6) / 7 : span))
         for (date, calls) in dated {
             let offset = calendar.dateComponents([.day], from: first, to: date).day ?? 0
             values[weekly ? offset / 7 : offset] += calls

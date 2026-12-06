@@ -61,8 +61,11 @@ type Item struct {
 	// installed was offered to a session or used by one: it comes with Claude
 	// Code, or it was there once and is gone.
 	Installed bool `json:"installed"`
-	// BuiltIn is true when Claude Code said so itself (agent types).
+	// BuiltIn is true when the harness bundles it (Claude built-in agents or Antigravity builtin/skills).
 	BuiltIn bool `json:"built_in,omitempty"`
+	// Harnesses names the harnesses ("claude", "antigravity") where this primitive
+	// is defined, offered, or used.
+	Harnesses []string `json:"harnesses,omitempty"`
 	// Order says how Claude Code chooses when Definitions has more than one
 	// that applies, and Definitions are in that order: "user-first" (managed,
 	// user, project: skills and commands), "project-first" (managed, project,
@@ -121,6 +124,7 @@ type DayUse struct {
 // SessionUse is an item's use in one session.
 type SessionUse struct {
 	Session string    `json:"session"`
+	Harness string    `json:"harness,omitempty"`
 	Title   string    `json:"title"`
 	Project string    `json:"project"`
 	Cwd     string    `json:"cwd,omitempty"`
@@ -175,13 +179,13 @@ func rank(kind, scope string) int {
 	var scopes []string
 	switch order(kind) {
 	case "user-first":
-		scopes = []string{ScopeManaged, ScopeUser, ScopeProject, ScopeLocal, ScopeAccount, ScopePlugin}
+		scopes = []string{ScopeManaged, ScopeUser, ScopeProject, ScopeLocal, ScopeAccount, ScopePlugin, ScopeBuiltIn}
 	case "project-first":
-		scopes = []string{ScopeManaged, ScopeProject, ScopeLocal, ScopeUser, ScopePlugin, ScopeAccount}
+		scopes = []string{ScopeManaged, ScopeProject, ScopeLocal, ScopeUser, ScopePlugin, ScopeAccount, ScopeBuiltIn}
 	case "local-first":
-		scopes = []string{ScopeManaged, ScopeLocal, ScopeProject, ScopeUser, ScopePlugin, ScopeAccount}
+		scopes = []string{ScopeManaged, ScopeLocal, ScopeProject, ScopeUser, ScopePlugin, ScopeAccount, ScopeBuiltIn}
 	default:
-		scopes = []string{ScopeManaged, ScopeUser, ScopeProject, ScopeLocal, ScopePlugin, ScopeAccount}
+		scopes = []string{ScopeManaged, ScopeUser, ScopeProject, ScopeLocal, ScopePlugin, ScopeAccount, ScopeBuiltIn}
 	}
 	for i, s := range scopes {
 		if s == scope {
@@ -192,8 +196,39 @@ func rank(kind, scope string) int {
 }
 
 type builder struct {
-	items map[string]*Item
-	rows  map[*Item][]store.SessionUse
+	items     map[string]*Item
+	rows      map[*Item][]store.SessionUse
+	harnesses map[*Item]map[string]bool
+}
+
+func (b *builder) markHarness(it *Item, h string) {
+	if h == "" {
+		return
+	}
+	m := b.harnesses[it]
+	if m == nil {
+		m = map[string]bool{}
+		b.harnesses[it] = m
+	}
+	m[h] = true
+}
+
+func orderedHarnesses(m map[string]bool) []string {
+	if len(m) == 0 {
+		return []string{transcript.HarnessClaude}
+	}
+	var out []string
+	for _, known := range []string{transcript.HarnessClaude, transcript.HarnessAntigravity} {
+		if m[known] {
+			out = append(out, known)
+		}
+	}
+	for h := range m {
+		if h != transcript.HarnessClaude && h != transcript.HarnessAntigravity {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 func (b *builder) item(kind, name string) *Item {
@@ -280,16 +315,31 @@ func hookMatches(matcher, tool string) bool {
 }
 
 func build(defs []found, looked []string, g globalState, uses []store.SessionUse, offers []store.OfferCount, sessions int, opt Options) *Report {
-	b := &builder{items: map[string]*Item{}, rows: map[*Item][]store.SessionUse{}}
+	b := &builder{items: map[string]*Item{}, rows: map[*Item][]store.SessionUse{}, harnesses: map[*Item]map[string]bool{}}
 	for _, f := range defs {
 		it := b.item(f.kind, f.name)
 		it.Installed = true
+		if f.builtIn {
+			it.BuiltIn = true
+		}
 		if it.Title == "" {
 			it.Title = f.title
 		}
 		it.Definitions = append(it.Definitions, f.def)
+		b.markHarness(it, f.def.Harness)
 	}
 	for _, it := range b.items {
+		// If an item also has a non-builtin definition (user/project/plugin override), it is no longer purely built-in.
+		hasCustom := false
+		for _, d := range it.Definitions {
+			if d.Scope != ScopeBuiltIn {
+				hasCustom = true
+				break
+			}
+		}
+		if hasCustom {
+			it.BuiltIn = false
+		}
 		sort.SliceStable(it.Definitions, func(i, j int) bool {
 			a, c := it.Definitions[i], it.Definitions[j]
 			if ra, rc := rank(it.Kind, a.Scope), rank(it.Kind, c.Scope); ra != rc {
@@ -311,6 +361,7 @@ func build(defs []found, looked []string, g globalState, uses []store.SessionUse
 	inWindow := func(t time.Time) bool { return opt.Since.IsZero() || !t.Before(opt.Since) }
 	for _, u := range uses {
 		for _, it := range b.find(u) {
+			b.markHarness(it, u.Harness)
 			if last := u.LastAt; it.LastUsedAt == nil || last.After(*it.LastUsedAt) {
 				it.LastUsedAt = &last
 			}
@@ -339,7 +390,12 @@ func build(defs []found, looked []string, g globalState, uses []store.SessionUse
 				it = c
 			}
 		}
-		it.BuiltIn = it.BuiltIn || o.BuiltIn
+		for _, h := range o.Harnesses {
+			b.markHarness(it, h)
+		}
+		if !it.Installed {
+			it.BuiltIn = it.BuiltIn || o.BuiltIn
+		}
 		it.Usage.OfferedSessions += o.Sessions
 		if last := o.LastAt; !last.IsZero() && (it.Usage.OfferedLastAt == nil || last.After(*it.Usage.OfferedLastAt)) {
 			it.Usage.OfferedLastAt = &last
@@ -354,6 +410,7 @@ func build(defs []found, looked []string, g globalState, uses []store.SessionUse
 				it = b.item(transcript.KindSkill, name)
 			}
 		}
+		b.markHarness(it, transcript.HarnessClaude)
 		it.Counter = &Counter{Uses: c.UsageCount}
 		if c.LastUsedAt > 0 {
 			t := time.UnixMilli(c.LastUsedAt).UTC()
@@ -392,6 +449,7 @@ func build(defs []found, looked []string, g globalState, uses []store.SessionUse
 		if opt.Kind != "" && it.Kind != opt.Kind || opt.Name != "" && it.Name != opt.Name || opt.Unused && !unused(it) {
 			continue
 		}
+		it.Harnesses = orderedHarnesses(b.harnesses[it])
 		out := *it
 		if opt.Kind != "" && opt.Name != "" {
 			out.Sessions = sessionsOf(b.rows[it])
@@ -487,7 +545,7 @@ func sessionsOf(rows []store.SessionUse) []SessionUse {
 	for _, r := range rows {
 		s := by[r.Session]
 		if s == nil {
-			s = &SessionUse{Session: r.Session, Title: r.Title, Project: r.Project, Cwd: r.Cwd, FirstAt: r.FirstAt, LastAt: r.LastAt, Turn: r.Turn}
+			s = &SessionUse{Session: r.Session, Harness: r.Harness, Title: r.Title, Project: r.Project, Cwd: r.Cwd, FirstAt: r.FirstAt, LastAt: r.LastAt, Turn: r.Turn}
 			by[r.Session] = s
 		}
 		s.Calls += r.Calls

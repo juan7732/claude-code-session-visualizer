@@ -61,7 +61,7 @@ import Testing
 
     @Test func fiveStepsAndTheWholeRail() {
         #expect(OnboardingContent.steps.map(\.id) == [.welcome, .archive, .archiver, .search, .tour])
-        #expect(OnboardingContent.places.map(\.title) == ["Sessions", "Now", "Search", "Stats", "Primitives", "Claude"])
+        #expect(OnboardingContent.places.map(\.title) == ["Sessions", "Now", "Search", "Stats", "Primitives", "Harnesses"])
         #expect(OnboardingContent.promises.count == 3 && OnboardingContent.keys.map(\.keys) == ["⌘K", "⌘R", "⌘F", "⌥⌘E"])
         #expect(Onboarding.version >= 1 && SettingsKey.onboardingSeen == "onboarding.seen")
     }

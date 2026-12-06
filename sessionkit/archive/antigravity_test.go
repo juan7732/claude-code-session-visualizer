@@ -207,3 +207,82 @@ func TestAntigravityArchiveIngestReloadSearchAndADR0008Safety(t *testing.T) {
 		t.Fatalf("reloaded archived Antigravity session = %+v", resolved.Session)
 	}
 }
+
+func TestAntigravityExternalImageResolutionAndArchiveMirroring(t *testing.T) {
+	tmp := t.TempDir()
+	claudeDir := filepath.Join(tmp, "claude")
+	agDir := filepath.Join(tmp, "antigravity")
+	cfgDir := filepath.Join(tmp, "gemini-config")
+	skitHome := filepath.Join(tmp, "skit")
+	shotDir := filepath.Join(tmp, "shots")
+	os.MkdirAll(claudeDir, 0o755)
+	os.MkdirAll(shotDir, 0o755)
+
+	id := "12121212-3434-5656-7878-909090909090"
+	brainDir := filepath.Join(agDir, "brain", id)
+	logsDir := filepath.Join(brainDir, ".system_generated", "logs")
+	upDir := filepath.Join(brainDir, ".user_uploaded")
+	os.MkdirAll(logsDir, 0o755)
+	os.MkdirAll(upDir, 0o755)
+
+	pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 1, 2, 3, 4}
+	jpgBytes := []byte{0xff, 0xd8, 0xff, 0xe0, 5, 6, 7, 8, 9}
+	upFile := filepath.Join(upDir, "paste-1.png")
+	shotFile := filepath.Join(shotDir, "verify.jpg")
+	os.WriteFile(upFile, pngBytes, 0o600)
+	os.WriteFile(shotFile, jpgBytes, 0o600)
+
+	lines := `{"step_index":1,"type":"USER_INPUT","created_at":"2026-12-06T01:00:00Z","content":"<USER_REQUEST>\nCheck uploaded image and screenshot.\n</USER_REQUEST>","media":[{"mime_type":"image/png"}]}` + "\n" +
+		`{"step_index":2,"type":"PLANNER_RESPONSE","created_at":"2026-12-06T01:00:02Z","model":"gemini-4-carbon-medium","content":"Reading screenshot.","tool_calls":[{"name":"read_file","args":{"Path":"` + shotFile + `"}}],"input_tokens":100,"output_tokens":20,"stop_reason":"STOP_REASON_TOOL_CALLS"}` + "\n" +
+		`{"step_index":3,"type":"GENERIC","created_at":"2026-12-06T01:00:03Z","content":"Created At: 2026-12-06T01:00:02Z\nCompleted At: 2026-12-06T01:00:03Z\nRead image.","media":[{"mime_type":"image/jpeg"}]}` + "\n"
+	os.WriteFile(filepath.Join(logsDir, "transcript_full.jsonl"), []byte(lines), 0o600)
+
+	rep, err := catalog.InspectAll(claudeDir, agDir, cfgDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc, err := rep.Find(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Live resolution before archiving: sizes and payloads come from .user_uploaded and read_file path.
+	liveSess, err := catalog.LoadSession(loc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imgs := liveSess.Images()
+	if len(imgs) != 2 || imgs[0].Size != len(pngBytes) || imgs[1].Size != len(jpgBytes) {
+		t.Fatalf("live Images() = %+v, want sizes %d and %d", imgs, len(pngBytes), len(jpgBytes))
+	}
+	if mt, b64, err := liveSess.ImageData(1); err != nil || mt != "image/jpeg" || b64 == "" {
+		t.Fatalf("live ImageData(1) = %q len=%d err=%v", mt, len(b64), err)
+	}
+
+	// Archive, then delete BOTH the brain directory AND the external screenshot dir!
+	a, err := OpenAt(skitHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if _, err := a.Ingest(loc, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	os.RemoveAll(agDir)
+	os.RemoveAll(shotDir)
+
+	arcSess, _, err := a.Load(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arcImgs := arcSess.Images()
+	if len(arcImgs) != 2 || arcImgs[0].Size != len(pngBytes) || arcImgs[1].Size != len(jpgBytes) {
+		t.Fatalf("archived Images() after source deletion = %+v", arcImgs)
+	}
+	if _, b64, err := arcSess.ImageData(0); err != nil || b64 == "" {
+		t.Fatalf("archived ImageData(0) err=%v", err)
+	}
+	if _, b64, err := arcSess.ImageData(1); err != nil || b64 == "" {
+		t.Fatalf("archived ImageData(1) err=%v", err)
+	}
+}

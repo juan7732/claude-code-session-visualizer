@@ -34,16 +34,18 @@ var Kinds = []string{transcript.KindSkill, transcript.KindAgent, transcript.Kind
 // Scopes a definition can have.
 const (
 	ScopeManaged = "managed" // set by an organisation, under the managed settings directory
-	ScopeUser    = "user"    // ~/.claude
+	ScopeUser    = "user"    // ~/.claude or ~/.gemini/config
 	ScopeAccount = "account" // synced from the claude.ai account
 	ScopePlugin  = "plugin"  // inside an installed plugin
-	ScopeProject = "project" // a project's .claude folder, .mcp.json or CLAUDE.md
+	ScopeProject = "project" // a project's .claude/.agents folder, .mcp.json, CLAUDE.md, GEMINI.md, or AGENTS.md
 	ScopeLocal   = "local"   // for one project, kept out of it: settings.local.json, ~/.claude.json
+	ScopeBuiltIn = "builtin" // bundled with the harness (e.g. ~/.gemini/antigravity/builtin/skills)
 )
 
 // Definition is one place a primitive is defined.
 type Definition struct {
-	Scope string `json:"scope"`
+	Scope   string `json:"scope"`
+	Harness string `json:"harness,omitempty"`
 	// Where is the project directory for the project and local scopes, the
 	// plugin ("name@marketplace") for the plugin scope.
 	Where       string `json:"where,omitempty"`
@@ -67,6 +69,7 @@ type Definition struct {
 // found is a definition with the item it belongs to.
 type found struct {
 	kind, name, title string
+	builtIn           bool
 	def               Definition
 }
 
@@ -85,6 +88,13 @@ type Places struct {
 	// Dirs are project directories: the ones sessions started in. The projects
 	// Claude Code and Antigravity remember are added to them.
 	Dirs []string
+}
+
+func (d *discovery) decodeHarness() string {
+	if d.curHarness != "" {
+		return d.curHarness
+	}
+	return transcript.HarnessClaude
 }
 
 // ManagedDir is where an organisation's settings live on macOS.
@@ -197,18 +207,33 @@ func discover(p Places, g globalState) (defs []found, looked []string) {
 }
 
 type discovery struct {
-	defs   []found
-	looked []string
-	seen   map[string]bool // project directories already read
+	defs       []found
+	looked     []string
+	seen       map[string]bool // project directories already read
+	curHarness string
 	// claudeDir is ~/.claude: the home directory's .claude is the user's, not a project's.
 	claudeDir string
 }
 
+func (d *discovery) withHarness(h string, fn func()) {
+	prev := d.curHarness
+	d.curHarness = h
+	defer func() { d.curHarness = prev }()
+	fn()
+}
+
 func (d *discovery) add(kind, name, title string, def Definition) {
+	d.addItem(kind, name, title, false, def)
+}
+
+func (d *discovery) addItem(kind, name, title string, builtIn bool, def Definition) {
 	if name == "" {
 		return
 	}
-	d.defs = append(d.defs, found{kind: kind, name: name, title: title, def: def})
+	if def.Harness == "" {
+		def.Harness = d.decodeHarness()
+	}
+	d.defs = append(d.defs, found{kind: kind, name: name, title: title, builtIn: builtIn, def: def})
 }
 
 // walk reads dir as a project and looks below it for folders that are one too.
@@ -239,8 +264,10 @@ func (d *discovery) project(dir string) {
 	before := len(d.defs)
 	d.instructions(filepath.Join(dir, "CLAUDE.md"), ScopeProject, dir)
 	d.instructions(filepath.Join(dir, "CLAUDE.local.md"), ScopeLocal, dir)
-	d.instructions(filepath.Join(dir, "GEMINI.md"), ScopeProject, dir)
-	d.instructions(filepath.Join(dir, "AGENTS.md"), ScopeProject, dir)
+	d.withHarness(transcript.HarnessAntigravity, func() {
+		d.instructions(filepath.Join(dir, "GEMINI.md"), ScopeProject, dir)
+		d.instructions(filepath.Join(dir, "AGENTS.md"), ScopeProject, dir)
+	})
 	if folder := filepath.Join(dir, ".claude"); folder != d.claudeDir {
 		d.claudeFolder(folder, ScopeProject, dir)
 		d.instructions(filepath.Join(folder, "CLAUDE.md"), ScopeProject, dir)
@@ -248,7 +275,9 @@ func (d *discovery) project(dir string) {
 		d.hooks(filepath.Join(folder, "settings.local.json"), ScopeLocal, dir)
 	}
 	if agentsFolder := filepath.Join(dir, ".agents"); agentsFolder != d.claudeDir {
-		d.agentsFolder(agentsFolder, ScopeProject, dir)
+		d.withHarness(transcript.HarnessAntigravity, func() {
+			d.agentsFolder(agentsFolder, ScopeProject, dir)
+		})
 	}
 	d.mcpFile(filepath.Join(dir, ".mcp.json"), ScopeProject, dir, "")
 	if len(d.defs) > before {
@@ -281,60 +310,67 @@ func (d *discovery) agentsFolder(folder, scope, where string) {
 }
 
 func (d *discovery) geminiGlobal(cfgDir, agDir string) {
-	if cfgDir != "" {
-		if st, err := os.Stat(cfgDir); err == nil && st.IsDir() {
-			d.looked = append(d.looked, cfgDir)
-			d.instructions(filepath.Join(cfgDir, "GEMINI.md"), ScopeUser, "")
-			d.instructions(filepath.Join(cfgDir, "AGENTS.md"), ScopeUser, "")
-			for _, path := range markdownUnder(filepath.Join(cfgDir, "rules")) {
-				d.instructions(path, ScopeUser, "")
-			}
-			skills, _ := filepath.Glob(filepath.Join(cfgDir, "skills", "*", "SKILL.md"))
-			for _, path := range skills {
-				fm, def := readDefinition(path, ScopeUser, "")
-				d.add(transcript.KindSkill, nameOr(fm, filepath.Base(filepath.Dir(path))), "", def)
-			}
-			for _, path := range markdownUnder(filepath.Join(cfgDir, "agents")) {
-				fm, def := readDefinition(path, ScopeUser, "")
-				d.add(transcript.KindAgent, nameOr(fm, strings.TrimSuffix(filepath.Base(path), ".md")), "", def)
-			}
-			d.hooks(filepath.Join(cfgDir, "hooks.json"), ScopeUser, "")
-			d.hooks(filepath.Join(cfgDir, "hooks", "hooks.json"), ScopeUser, "")
-			d.mcpFile(filepath.Join(cfgDir, "mcp_config.json"), ScopeUser, "", "")
+	d.withHarness(transcript.HarnessAntigravity, func() {
+		if cfgDir != "" {
+			if st, err := os.Stat(cfgDir); err == nil && st.IsDir() {
+				d.looked = append(d.looked, cfgDir)
+				d.instructions(filepath.Join(cfgDir, "GEMINI.md"), ScopeUser, "")
+				d.instructions(filepath.Join(cfgDir, "AGENTS.md"), ScopeUser, "")
+				for _, path := range markdownUnder(filepath.Join(cfgDir, "rules")) {
+					d.instructions(path, ScopeUser, "")
+				}
+				skills, _ := filepath.Glob(filepath.Join(cfgDir, "skills", "*", "SKILL.md"))
+				for _, path := range skills {
+					fm, def := readDefinition(path, ScopeUser, "")
+					d.add(transcript.KindSkill, nameOr(fm, filepath.Base(filepath.Dir(path))), "", def)
+				}
+				for _, path := range markdownUnder(filepath.Join(cfgDir, "agents")) {
+					fm, def := readDefinition(path, ScopeUser, "")
+					d.add(transcript.KindAgent, nameOr(fm, strings.TrimSuffix(filepath.Base(path), ".md")), "", def)
+				}
+				d.hooks(filepath.Join(cfgDir, "hooks.json"), ScopeUser, "")
+				d.hooks(filepath.Join(cfgDir, "hooks", "hooks.json"), ScopeUser, "")
+				d.mcpFile(filepath.Join(cfgDir, "mcp_config.json"), ScopeUser, "", "")
 
-			enabled := map[string]bool{}
-			if cb, err := os.ReadFile(filepath.Join(cfgDir, "config.json")); err == nil {
-				var cfg struct {
-					Plugins        map[string]bool `json:"plugins"`
-					EnabledPlugins map[string]bool `json:"enabledPlugins"`
-				}
-				if json.Unmarshal(cb, &cfg) == nil {
-					for k, v := range cfg.Plugins {
-						enabled[k] = v
+				enabled := map[string]bool{}
+				if cb, err := os.ReadFile(filepath.Join(cfgDir, "config.json")); err == nil {
+					var cfg struct {
+						Plugins        map[string]bool `json:"plugins"`
+						EnabledPlugins map[string]bool `json:"enabledPlugins"`
 					}
-					for k, v := range cfg.EnabledPlugins {
-						enabled[k] = v
+					if json.Unmarshal(cb, &cfg) == nil {
+						for k, v := range cfg.Plugins {
+							enabled[k] = v
+						}
+						for k, v := range cfg.EnabledPlugins {
+							enabled[k] = v
+						}
 					}
 				}
-			}
-			d.antigravityPluginsDir(filepath.Join(cfgDir, "plugins"), enabled)
-		}
-	}
-	if agDir != "" && agDir != cfgDir {
-		if st, err := os.Stat(agDir); err == nil && st.IsDir() {
-			before := len(d.defs)
-			d.instructions(filepath.Join(agDir, "GEMINI.md"), ScopeUser, "")
-			d.mcpFile(filepath.Join(agDir, "mcp_config.json"), ScopeUser, "", "")
-			skills, _ := filepath.Glob(filepath.Join(agDir, "skills", "*", "SKILL.md"))
-			for _, path := range skills {
-				fm, def := readDefinition(path, ScopeUser, "")
-				d.add(transcript.KindSkill, nameOr(fm, filepath.Base(filepath.Dir(path))), "", def)
-			}
-			if len(d.defs) > before {
-				d.looked = append(d.looked, agDir)
+				d.antigravityPluginsDir(filepath.Join(cfgDir, "plugins"), enabled)
 			}
 		}
-	}
+		if agDir != "" && agDir != cfgDir {
+			if st, err := os.Stat(agDir); err == nil && st.IsDir() {
+				before := len(d.defs)
+				d.instructions(filepath.Join(agDir, "GEMINI.md"), ScopeUser, "")
+				d.mcpFile(filepath.Join(agDir, "mcp_config.json"), ScopeUser, "", "")
+				skills, _ := filepath.Glob(filepath.Join(agDir, "skills", "*", "SKILL.md"))
+				for _, path := range skills {
+					fm, def := readDefinition(path, ScopeUser, "")
+					d.add(transcript.KindSkill, nameOr(fm, filepath.Base(filepath.Dir(path))), "", def)
+				}
+				builtinSkills, _ := filepath.Glob(filepath.Join(agDir, "builtin", "skills", "*", "SKILL.md"))
+				for _, path := range builtinSkills {
+					fm, def := readDefinition(path, ScopeBuiltIn, "")
+					d.addItem(transcript.KindSkill, nameOr(fm, filepath.Base(filepath.Dir(path))), "", true, def)
+				}
+				if len(d.defs) > before {
+					d.looked = append(d.looked, agDir)
+				}
+			}
+		}
+	})
 }
 
 func (d *discovery) antigravityPluginsDir(pluginsDir string, enabled map[string]bool) {
@@ -387,7 +423,7 @@ func (d *discovery) antigravityPluginsDir(pluginsDir string, enabled map[string]
 		if m.ID != "" {
 			where = m.ID
 		}
-		detail := map[string]string{"harness": "antigravity"}
+		detail := map[string]string{}
 		if m.Version != "" {
 			detail["version"] = m.Version
 		}

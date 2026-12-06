@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/annotate"
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/antigravity"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/archive"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/catalog"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/claudeconfig"
@@ -38,7 +39,7 @@ func (s *Server) routes(w http.ResponseWriter, _ *http.Request) {
 			"GET /v0/sessions/{id}/relations", "GET /v0/sessions/{id}/time?top=", "GET /v0/sessions/{id}/export?format=markdown&turn=&thinking=", "GET /v0/sessions/{id}/images", "GET /v0/sessions/{id}/images/{n}",
 			"GET /v0/sessions/{id}/attachments", "GET /v0/sessions/{id}/file?path=&turn=",
 			"GET /v0/sessions/{id}/artifacts", "GET /v0/sessions/{id}/artifacts/{name}?raw=1", "GET /v0/artifacts?session=&project=&kind=&q=",
-			"GET /v0/sessions/{id}/annotations", "PATCH /v0/sessions/{id}/annotations", "GET /v0/annotations", "GET /v0/claude?root=", "GET /v0/primitives?kind=&name=&days=&unused=1&root=",
+			"GET /v0/sessions/{id}/annotations", "PATCH /v0/sessions/{id}/annotations", "GET /v0/annotations", "GET /v0/claude?root=", "GET /v0/antigravity?root=", "GET /v0/primitives?kind=&name=&days=&unused=1&root=",
 			"GET /v0/search?q=&mode=&limit=&harness=&project=&session=&kind=&tools=&prefix=&all=&min_cosine=&min_z=", "POST /v0/archive", "GET /v0/archive/verify?id=",
 		},
 	})
@@ -575,6 +576,20 @@ func (s *Server) claude(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	snap, err := claudeconfig.Read(rep.ClaudeDir, r.URL.Query()["root"])
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) antigravityConfig(w http.ResponseWriter, r *http.Request) {
+	rep, err := s.Inspect()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	snap, err := antigravity.ReadConfig(rep.AntigravityDir, rep.GeminiConfigDir, r.URL.Query()["root"])
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

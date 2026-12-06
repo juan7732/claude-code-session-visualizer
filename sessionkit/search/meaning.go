@@ -144,34 +144,54 @@ func Meaning(ctx context.Context, st *store.Store, e QueryEmbedder, query string
 	if err != nil {
 		return nil, err
 	}
+	// toolResultRankDiscount keeps human prompts and assistant replies ahead of a
+	// later session that merely Read a markdown doc on the same topic, while still
+	// letting prose tool outputs (--help, read docs) surface when no conversation
+	// turn says it directly (#4).
+	const toolResultRankDiscount = 0.035
+
 	type piece struct {
 		segment    int64
 		start, len int
 		cos        float64
+		rank       float64
+		toolResult bool
 	}
 	best := map[int64]piece{}
 	n := len(all.rows)
 	var sum, sumSq float64
-	wanted, lastInfo := false, int32(-1)
+	wanted, isToolRes, lastInfo := false, false, int32(-1)
 	for i, r := range all.rows {
 		cos := float64(embed.DotPacked(qvec, all.vec(i)))
-		sum += cos
-		sumSq += cos * cos
 		if r.info != lastInfo {
-			wanted, lastInfo = opt.keeps(all.segs[r.info]), r.info
+			seg := all.segs[r.info]
+			wanted, isToolRes, lastInfo = opt.keeps(seg), seg.kind == "tool_result", r.info
+		}
+		if !isToolRes {
+			sum += cos
+			sumSq += cos * cos
+		} else {
+			n--
 		}
 		if !wanted {
 			continue
 		}
-		if b, ok := best[r.segment]; !ok || cos > b.cos {
-			best[r.segment] = piece{segment: r.segment, start: int(r.start), len: int(r.len), cos: cos}
+		rank := cos
+		if isToolRes {
+			rank -= toolResultRankDiscount
+		}
+		if b, ok := best[r.segment]; !ok || rank > b.rank {
+			best[r.segment] = piece{segment: r.segment, start: int(r.start), len: int(r.len), cos: cos, rank: rank, toolResult: isToolRes}
 		}
 	}
-	if n == 0 {
+	if len(best) == 0 {
 		return nil, nil
 	}
-	mean := sum / float64(n)
-	std := math.Sqrt(math.Max(sumSq/float64(n)-mean*mean, 0))
+	var mean, std float64
+	if n > 0 {
+		mean = sum / float64(n)
+		std = math.Sqrt(math.Max(sumSq/float64(n)-mean*mean, 0))
+	}
 
 	minCos := opt.MinCosine
 	if minCos == 0 {
@@ -185,11 +205,18 @@ func Meaning(ctx context.Context, st *store.Store, e QueryEmbedder, query string
 	}
 	ranked := make([]piece, 0, len(best))
 	for _, p := range best {
-		if opt.NoGate || p.cos >= minCos || (opt.MinZ > 0 && zOf(p.cos) >= opt.MinZ) {
+		floor := minCos
+		if p.toolResult && opt.MinCosine == 0 {
+			floor = minCos + 0.015
+		}
+		if opt.NoGate || p.cos >= floor || (opt.MinZ > 0 && zOf(p.cos) >= opt.MinZ) {
 			ranked = append(ranked, p)
 		}
 	}
 	sort.Slice(ranked, func(i, j int) bool {
+		if ranked[i].rank != ranked[j].rank {
+			return ranked[i].rank > ranked[j].rank
+		}
 		if ranked[i].cos != ranked[j].cos {
 			return ranked[i].cos > ranked[j].cos
 		}

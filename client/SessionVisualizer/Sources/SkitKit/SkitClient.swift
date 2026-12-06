@@ -75,6 +75,7 @@ public struct SkitClient: Sendable {
         "GET /v0/sessions/{id}/images/{n}",
         "GET /v0/overview",
         "GET /v0/claude",
+        "GET /v0/antigravity",
         "GET /v0/primitives",
         "GET /v0/now",
         "GET /v0/file",
@@ -120,6 +121,9 @@ public struct SkitClient: Sendable {
 
     /// How Claude Code is configured on this Mac: settings by layer, experiments, flags, projects, memory, skills.
     public func claude() async throws -> ClaudeSnapshot { try await get("/v0/claude") }
+
+    /// How Antigravity is configured on this Mac: daemons, settings, plugins, MCP servers, projects, GEMINI.md, skills.
+    public func antigravity() async throws -> AntigravitySnapshot { try await get("/v0/antigravity") }
 
     /// The sessions at work in the last `minutes` (nil: the engine's hour) and what each is doing now.
     public func now(minutes: Int? = nil, harness: String? = nil) async throws -> NowReport {

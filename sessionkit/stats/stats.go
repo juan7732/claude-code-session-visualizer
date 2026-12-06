@@ -97,12 +97,14 @@ type Summary struct {
 
 // HourActivity is one hour of a session, by the clock on the wall in UTC:
 // a reader turns hours into its own days. Subagents count at their own times.
+// Split holds the session's in-turn active time attributed to that UTC hour.
 type HourActivity struct {
 	Hour         time.Time `json:"hour"`
 	Actions      int       `json:"actions"`
 	ToolCalls    int       `json:"tool_calls"`
 	ToolErrors   int       `json:"tool_errors"`
 	OutputTokens int       `json:"output_tokens"`
+	Split
 }
 
 // TimeTotals is the split of `skit time` in seconds, without its lists.
@@ -298,7 +300,6 @@ func Compute(s *transcript.Session, project string, opt Options) Summary {
 		sum.ClaudeCodeCostUSD = &cost
 		sum.LinesAdded, sum.LinesRemoved = s.Cost.TotalLinesAdded, s.Cost.TotalLinesRemoved
 	}
-	sum.Activity = activity(s)
 	for _, turn := range s.Turns {
 		if turn.Origin == "human" {
 			sum.Shape = append(sum.Shape, len(turn.Actions))
@@ -311,6 +312,7 @@ func Compute(s *transcript.Session, project string, opt Options) Summary {
 	t1 := TimeOf(s, rel, 1)
 	sum.Time = &TimeTotals{Wall: t1.Wall, ForYou: t1.ForYou, ForBackground: t1.ForBackground, Split: t1.InTurns}
 	sum.InTurns = FormatDuration(time.Duration(t1.InTurns.Seconds * float64(time.Second)))
+	sum.Activity = activity(s, t1.Turns)
 	if opt.Context {
 		for _, a := range s.Actions {
 			if a.Synthetic {
@@ -323,9 +325,9 @@ func Compute(s *transcript.Session, project string, opt Options) Summary {
 	return sum
 }
 
-// activity buckets the session's actions and tool calls, its subagents'
-// included, into the UTC hours they happened in, oldest first.
-func activity(s *transcript.Session) []HourActivity {
+// activity buckets the session's actions, tool calls, and in-turn active time,
+// its subagents' included, into the UTC hours they happened in, oldest first.
+func activity(s *transcript.Session, turns []TurnTime) []HourActivity {
 	hours := map[time.Time]*HourActivity{}
 	at := func(t time.Time) *HourActivity {
 		h := t.UTC().Truncate(time.Hour)
@@ -362,12 +364,50 @@ func activity(s *transcript.Session) []HourActivity {
 			add(sa.Session)
 		}
 	}
+	for _, tt := range turns {
+		if tt.Seconds <= 0 || tt.At.IsZero() {
+			continue
+		}
+		startUTC := tt.At.UTC()
+		endUTC := tt.End.UTC()
+		if !endUTC.After(startUTC) {
+			at(startUTC).Split.add(tt.Split)
+			continue
+		}
+		span := float64(endUTC.Sub(startUTC))
+		for cur := startUTC.Truncate(time.Hour); cur.Before(endUTC); cur = cur.Add(time.Hour) {
+			segStart := startUTC
+			if cur.After(segStart) {
+				segStart = cur
+			}
+			segEnd := endUTC
+			if next := cur.Add(time.Hour); next.Before(segEnd) {
+				segEnd = next
+			}
+			if !segEnd.After(segStart) {
+				continue
+			}
+			frac := float64(segEnd.Sub(segStart)) / span
+			at(cur).Split.add(scaleSplit(tt.Split, frac))
+		}
+	}
 	out := make([]HourActivity, 0, len(hours))
 	for _, a := range hours {
+		a.Split = roundSplit(a.Split)
 		out = append(out, *a)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Hour.Before(out[j].Hour) })
 	return out
+}
+
+func scaleSplit(s Split, f float64) Split {
+	return Split{
+		Seconds:   s.Seconds * f,
+		Model:     s.Model * f,
+		Tools:     s.Tools * f,
+		Subagents: s.Subagents * f,
+		Waiting:   s.Waiting * f,
+	}
 }
 
 // FormatDuration renders a duration for humans: 42s, 7m 03s, 2h 14m, 3d 2h.

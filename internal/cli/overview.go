@@ -98,8 +98,8 @@ func printOverview(w io.Writer, o stats.Overview, days int) {
 	}
 	fmt.Fprintf(w, "\nBy day (%s), %d of %d active day%s\n", o.Timezone, len(shown), len(o.Days), plural(len(o.Days)))
 	for _, d := range shown {
-		fmt.Fprintf(w, "  %s %6d actions %6d tool calls %4d failed  out %7s  %d session%s\n",
-			d.Day, d.Actions, d.ToolCalls, d.ToolErrors, stats.FormatTokens(d.OutputTokens), len(d.Sessions), plural(len(d.Sessions)))
+		fmt.Fprintf(w, "  %s %6d actions %6d tool calls %4d failed  out %7s  active %7s  %d session%s\n",
+			d.Day, d.Actions, d.ToolCalls, d.ToolErrors, stats.FormatTokens(d.OutputTokens), dur(d.Seconds), len(d.Sessions), plural(len(d.Sessions)))
 	}
 	if o.WithoutActivity > 0 {
 		fmt.Fprintf(w, "  (%d session%s indexed before activity was kept, and gone from disk: counted above, on no day)\n", o.WithoutActivity, plural(o.WithoutActivity))

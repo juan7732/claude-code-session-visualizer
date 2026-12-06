@@ -38,8 +38,10 @@ const SchemaVersion = 10
 // Antigravity tool relations and primitives; 12 adds Antigravity brain
 // artifacts, ArtifactMetadata summaries, and Battle Mode metadata (2026-12-05);
 // 13 adds inferred resumed-session turn boundaries, parent/child session
-// lineage (#6), and file-touch segment search (#5).
-const IndexedVersion = 13
+// lineage (#6), and file-touch segment search (#5); 14 adds per-hour active
+// time splits for day-by-day and hourly cadence (#24) and external Antigravity
+// image resolution (#22).
+const IndexedVersion = 14
 
 // Store is an open index.
 type Store struct {

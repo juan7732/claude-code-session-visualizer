@@ -61,7 +61,7 @@ struct SnapshotRequest {
             switch page {
             case "search": self.page = .search
             case "stats": self.page = .stats
-            case "claude": self.page = .claude
+            case "claude", "harnesses": self.page = .claude
             case "primitives": self.page = .primitives
             case "now": self.page = .now
             case "compare": self.page = .compare

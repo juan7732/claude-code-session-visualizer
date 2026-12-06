@@ -36,10 +36,11 @@ public struct PrimitivesReport: Codable, Sendable, Equatable {
         /// The name as a person wrote it, when `name` is a key made from it.
         public var title: String?
         public var description: String?
-        /// False when no definition was found: it comes with Claude Code, or it is gone.
+        /// False when no definition was found: it comes with the harness, or it is gone.
         public var installed: Bool
         public var builtIn: Bool?
-        /// How Claude Code chooses among `definitions`, which are in that order:
+        @EmptyWhenNull public var harnesses: [String]
+        /// How the harness chooses among `definitions`, which are in that order:
         /// "user-first", "project-first", "local-first" or "merged" (all apply).
         public var order: String
         @EmptyWhenNull public var definitions: [Definition]
@@ -53,8 +54,25 @@ public struct PrimitivesReport: Codable, Sendable, Equatable {
 
         public var id: String { kind + "\u{0}" + name }
 
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            kind = try c.decode(String.self, forKey: .kind)
+            name = try c.decode(String.self, forKey: .name)
+            title = try c.decodeIfPresent(String.self, forKey: .title)
+            description = try c.decodeIfPresent(String.self, forKey: .description)
+            installed = try c.decode(Bool.self, forKey: .installed)
+            builtIn = try c.decodeIfPresent(Bool.self, forKey: .builtIn)
+            _harnesses = try c.decodeIfPresent(EmptyWhenNull<String>.self, forKey: .harnesses) ?? EmptyWhenNull(wrappedValue: [])
+            order = try c.decode(String.self, forKey: .order)
+            _definitions = try c.decode(EmptyWhenNull<Definition>.self, forKey: .definitions)
+            usage = try c.decode(Usage.self, forKey: .usage)
+            lastUsedAt = try c.decodeIfPresent(Date.self, forKey: .lastUsedAt)
+            counter = try c.decodeIfPresent(Counter.self, forKey: .counter)
+            _sessions = try c.decodeIfPresent(EmptyWhenNull<SessionUse>.self, forKey: .sessions) ?? EmptyWhenNull(wrappedValue: [])
+        }
+
         enum CodingKeys: String, CodingKey {
-            case kind, name, title, description, installed, order, definitions, usage, sessions
+            case kind, name, title, description, installed, harnesses, order, definitions, usage, sessions
             case builtIn = "built_in"
             case lastUsedAt = "last_used_at"
             case counter = "claude_code_counter"
@@ -62,9 +80,10 @@ public struct PrimitivesReport: Codable, Sendable, Equatable {
     }
 
     /// One place a primitive is defined. `scope` is "managed", "user", "account", "plugin",
-    /// "project" or "local"; `where` the project directory or the plugin.
+    /// "project", "local", or "builtin"; `where` the project directory or the plugin.
     public struct Definition: Codable, Sendable, Equatable {
         public var scope: String
+        public var harness: String?
         public var `where`: String?
         public var path: String?
         public var description: String?
@@ -131,6 +150,7 @@ public struct PrimitivesReport: Codable, Sendable, Equatable {
 
     public struct SessionUse: Codable, Sendable, Equatable, Identifiable {
         public var session: String
+        public var harness: String?
         public var title: String
         public var project: String
         public var cwd: String?
@@ -146,7 +166,7 @@ public struct PrimitivesReport: Codable, Sendable, Equatable {
         public var id: String { session }
 
         enum CodingKeys: String, CodingKey {
-            case session, title, project, cwd, calls, errors, seconds, turn
+            case session, harness, title, project, cwd, calls, errors, seconds, turn
             case byUser = "by_user"
             case firstAt = "first_at"
             case lastAt = "last_at"

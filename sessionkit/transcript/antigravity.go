@@ -53,6 +53,10 @@ type agMedia struct {
 	MediaType  string `json:"media_type"`
 	Data       string `json:"data"`
 	Size       int    `json:"size"`
+	URI        string `json:"uri"`
+	Path       string `json:"path"`
+	FilePath   string `json:"file_path"`
+	Filename   string `json:"filename"`
 	InlineData *struct {
 		MimeType  string `json:"mime_type"`
 		MimeType2 string `json:"mimeType"`
@@ -83,11 +87,13 @@ func (m agMedia) toImageSource() *ImageSource {
 	if mt == "" {
 		mt = "image/png"
 	}
+	hint := firstNonEmpty(m.Path, m.FilePath, m.URI, m.Filename)
 	return &ImageSource{
 		Type:      "base64",
 		MediaType: mt,
 		Data:      data,
 		Size:      m.Size,
+		PathHint:  hint,
 	}
 }
 

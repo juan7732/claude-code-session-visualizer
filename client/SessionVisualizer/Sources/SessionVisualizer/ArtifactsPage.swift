@@ -181,6 +181,7 @@ struct ArtifactReader: View {
     @Environment(AppStore.self) private var store
     @Environment(WindowState.self) private var window
     @Environment(\.palette) private var palette
+    @Environment(\.colorScheme) private var colorScheme
     var item: ArtifactItem
     /// Non-nil when shown inside a session's own `FilesView`.
     var inSessionModel: SessionModel?
@@ -229,6 +230,8 @@ struct ArtifactReader: View {
                 Spacer()
                 if item.kind == "markdown" {
                     Chip(title: showRaw ? "Rendered" : "Raw Markdown", on: showRaw) { showRaw.toggle() }
+                } else if item.kind == "html" {
+                    Chip(title: showRaw ? "Rendered HTML" : "HTML Source", on: showRaw) { showRaw.toggle() }
                 }
                 if let inSessionModel {
                     if item.lastAction >= 0 {
@@ -289,6 +292,11 @@ struct ArtifactReader: View {
                         .padding(16)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background { Panel(shadow: palette.shadow.opacity(0.5), radius: 9, y: 5) }
+                } else if item.kind == "html", !showRaw {
+                    HTMLArtifactView(html: text, isDark: colorScheme == .dark)
+                        .frame(minHeight: 540)
+                        .clipShape(RoundedRectangle(cornerRadius: Metric.radius, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Metric.radius, style: .continuous).stroke(palette.line))
                 } else {
                     Pre(text: text)
                 }

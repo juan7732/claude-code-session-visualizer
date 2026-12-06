@@ -414,6 +414,7 @@ type ImageSource struct {
 	MediaType string `json:"media_type"`
 	Data      string `json:"data,omitempty"`
 	Size      int    `json:"size,omitempty"`
+	PathHint  string `json:"-"` // optional path/URI from Antigravity media metadata
 }
 
 // MarshalJSON writes the image's size in place of its payload, so a JSON

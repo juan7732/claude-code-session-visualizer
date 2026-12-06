@@ -64,10 +64,14 @@
       "name": "anthropic-skills:pdf",
       "description": "Read and make PDF files",
       "installed": true,
+      "harnesses": [
+        "claude"
+      ],
       "order": "user-first",
       "definitions": [
         {
           "scope": "account",
+          "harness": "claude",
           "path": "/fixture/home/.claude/skills/synced/bucket/pdf/SKILL.md",
           "description": "Read and make PDF files",
           "bytes": 55,
@@ -93,10 +97,14 @@
       "name": "deploy",
       "description": "Ship it, for every project",
       "installed": true,
+      "harnesses": [
+        "claude"
+      ],
       "order": "user-first",
       "definitions": [
         {
           "scope": "user",
+          "harness": "claude",
           "path": "/fixture/home/.claude/skills/deploy/SKILL.md",
           "description": "Ship it, for every project",
           "bytes": 68,
@@ -106,6 +114,7 @@
         },
         {
           "scope": "project",
+          "harness": "claude",
           "where": "/fixture/home/proj",
           "path": "/fixture/home/proj/.claude/skills/deploy/SKILL.md",
           "description": "Ship this project",
@@ -150,6 +159,9 @@
       "kind": "skill",
       "name": "init",
       "installed": false,
+      "harnesses": [
+        "claude"
+      ],
       "order": "user-first",
       "definitions": [],
       "usage": {
@@ -169,6 +181,9 @@
       "kind": "skill",
       "name": "old-skill",
       "installed": false,
+      "harnesses": [
+        "claude"
+      ],
       "order": "user-first",
       "definitions": [],
       "usage": {
@@ -192,10 +207,14 @@
       "name": "tidy",
       "description": "Tidy up after a change",
       "installed": true,
+      "harnesses": [
+        "claude"
+      ],
       "order": "user-first",
       "definitions": [
         {
           "scope": "user",
+          "harness": "claude",
           "path": "/fixture/home/.claude/skills/tidy/SKILL.md",
           "description": "Tidy up after a change",
           "bytes": 44,
@@ -221,6 +240,9 @@
       "name": "Explore",
       "installed": false,
       "built_in": true,
+      "harnesses": [
+        "claude"
+      ],
       "order": "project-first",
       "definitions": [],
       "usage": {
@@ -255,6 +277,9 @@
       "kind": "agent",
       "name": "general-purpose",
       "installed": false,
+      "harnesses": [
+        "claude"
+      ],
       "order": "project-first",
       "definitions": [],
       "usage": {
@@ -289,10 +314,14 @@
       "name": "reviewer",
       "description": "Reviews a change before it is committed",
       "installed": true,
+      "harnesses": [
+        "claude"
+      ],
       "order": "project-first",
       "definitions": [
         {
           "scope": "user",
+          "harness": "claude",
           "path": "/fixture/home/.claude/agents/reviewer.md",
           "description": "Reviews a change before it is committed",
           "bytes": 76,
@@ -317,6 +346,9 @@
       "kind": "command",
       "name": "compact",
       "installed": false,
+      "harnesses": [
+        "claude"
+      ],
       "order": "user-first",
       "definitions": [],
       "usage": {
@@ -351,10 +383,14 @@
       "name": "claude_ai_Gmail",
       "title": "claude.ai Gmail",
       "installed": true,
+      "harnesses": [
+        "claude"
+      ],
       "order": "local-first",
       "definitions": [
         {
-          "scope": "account"
+          "scope": "account",
+          "harness": "claude"
         }
       ],
       "usage": {
@@ -375,10 +411,14 @@
       "name": "notes",
       "title": "notes",
       "installed": true,
+      "harnesses": [
+        "claude"
+      ],
       "order": "local-first",
       "definitions": [
         {
           "scope": "user",
+          "harness": "claude",
           "path": "/fixture/home/.claude.json",
           "modified": "2026-11-10T12:00:00Z",
           "detail": {
@@ -419,10 +459,14 @@
       "kind": "hook",
       "name": "PostToolUse:Edit|Write",
       "installed": true,
+      "harnesses": [
+        "claude"
+      ],
       "order": "merged",
       "definitions": [
         {
           "scope": "user",
+          "harness": "claude",
           "path": "/fixture/home/.claude/settings.json",
           "bytes": 105,
           "modified": "2026-11-10T12:00:00Z",
@@ -465,10 +509,14 @@
       "kind": "instructions",
       "name": "/fixture/home/.claude/CLAUDE.md",
       "installed": true,
+      "harnesses": [
+        "claude"
+      ],
       "order": "merged",
       "definitions": [
         {
           "scope": "user",
+          "harness": "claude",
           "path": "/fixture/home/.claude/CLAUDE.md",
           "bytes": 17,
           "lines": 2,
@@ -506,10 +554,14 @@
       "kind": "instructions",
       "name": "/fixture/home/proj/CLAUDE.md",
       "installed": true,
+      "harnesses": [
+        "claude"
+      ],
       "order": "merged",
       "definitions": [
         {
           "scope": "project",
+          "harness": "claude",
           "where": "/fixture/home/proj",
           "path": "/fixture/home/proj/CLAUDE.md",
           "bytes": 20,
@@ -548,10 +600,14 @@
       "kind": "memory",
       "name": "/fixture/home/.claude/projects/-fixture-proj/memory/a-note.md",
       "installed": true,
+      "harnesses": [
+        "claude"
+      ],
       "order": "merged",
       "definitions": [
         {
           "scope": "project",
+          "harness": "claude",
           "where": "-fixture-proj",
           "path": "/fixture/home/.claude/projects/-fixture-proj/memory/a-note.md",
           "bytes": 8,
@@ -590,10 +646,14 @@
       "kind": "memory",
       "name": "/fixture/home/.claude/projects/-fixture-proj/memory/MEMORY.md",
       "installed": true,
+      "harnesses": [
+        "claude"
+      ],
       "order": "merged",
       "definitions": [
         {
           "scope": "project",
+          "harness": "claude",
           "where": "-fixture-proj",
           "path": "/fixture/home/.claude/projects/-fixture-proj/memory/MEMORY.md",
           "bytes": 22,

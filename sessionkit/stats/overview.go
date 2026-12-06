@@ -15,7 +15,9 @@ type Overview struct {
 	Totals   Totals          `json:"totals"`
 	Projects []ProjectTotals `json:"projects"`
 	// Days are the days anything happened on, oldest first.
-	Days   []DayActivity `json:"days"`
+	Days []DayActivity `json:"days"`
+	// Hours are the active cells of the 7x24 weekday-by-hour rhythm grid in Timezone.
+	Hours  []WeekdayHour `json:"hours"`
 	Tools  []ToolCount   `json:"tools"`
 	Models []Count       `json:"models"`
 	// CacheHitRatio is cache reads over all input, across the sessions.
@@ -103,19 +105,46 @@ type DayActivity struct {
 	ToolCalls    int    `json:"tool_calls"`
 	ToolErrors   int    `json:"tool_errors"`
 	OutputTokens int    `json:"output_tokens"`
+	Split
 	// Sessions are the ids of the sessions that did something that day.
 	Sessions []string `json:"sessions"`
 }
 
-// Overall adds the summaries up. Days are days in loc.
+// WeekdayHour is one active cell in the 7x24 day-of-week by hour-of-day
+// cadence grid, in Overview.Timezone. Weekday is 0 (Sunday) .. 6 (Saturday);
+// Hour is 0 .. 23.
+type WeekdayHour struct {
+	Weekday  int     `json:"weekday"`
+	Hour     int     `json:"hour"`
+	Actions  int     `json:"actions"`
+	Seconds  float64 `json:"seconds"`
+	Sessions int     `json:"sessions"`
+}
+
+type slotKey struct {
+	weekday int
+	hour    int
+}
+
+// Overall adds the summaries up. Days and Hours are in loc.
 func Overall(rows []Summary, loc *time.Location) Overview {
 	if loc == nil {
 		loc = time.Local
 	}
-	out := Overview{Sessions: len(rows), Timezone: loc.String(), Projects: []ProjectTotals{}, Days: []DayActivity{}, Tools: []ToolCount{}, Models: []Count{}}
+	out := Overview{
+		Sessions: len(rows),
+		Timezone: loc.String(),
+		Projects: []ProjectTotals{},
+		Days:     []DayActivity{},
+		Hours:    []WeekdayHour{},
+		Tools:    []ToolCount{},
+		Models:   []Count{},
+	}
 	projects := map[string]*ProjectTotals{}
 	days := map[string]*DayActivity{}
 	seen := map[string]map[string]bool{}
+	slots := map[slotKey]*WeekdayHour{}
+	slotSeen := map[slotKey]map[string]bool{}
 	tools := map[string]*ToolCount{}
 	models := map[string]int{}
 	var input, read int
@@ -154,8 +183,27 @@ func Overall(rows []Summary, loc *time.Location) Overview {
 		if len(s.Activity) == 0 && s.Requests > 0 {
 			out.WithoutActivity++
 		}
+		var hasHourTime bool
+		var activityActions int
 		for _, h := range s.Activity {
-			key := h.Hour.In(loc).Format("2006-01-02")
+			if h.Seconds > 0 {
+				hasHourTime = true
+			}
+			activityActions += h.Actions
+		}
+		for _, h := range s.Activity {
+			split := h.Split
+			if !hasHourTime && s.Time != nil && s.Time.Seconds > 0 {
+				var frac float64
+				if activityActions > 0 {
+					frac = float64(h.Actions) / float64(activityActions)
+				} else {
+					frac = 1.0 / float64(len(s.Activity))
+				}
+				split = scaleSplit(s.Time.Split, frac)
+			}
+			local := h.Hour.In(loc)
+			key := local.Format("2006-01-02")
 			d := days[key]
 			if d == nil {
 				d = &DayActivity{Day: key, Sessions: []string{}}
@@ -166,9 +214,24 @@ func Overall(rows []Summary, loc *time.Location) Overview {
 			d.ToolCalls += h.ToolCalls
 			d.ToolErrors += h.ToolErrors
 			d.OutputTokens += h.OutputTokens
+			d.Split.add(split)
 			if !seen[key][s.ID] {
 				seen[key][s.ID] = true
 				d.Sessions = append(d.Sessions, s.ID)
+			}
+
+			sk := slotKey{weekday: int(local.Weekday()), hour: local.Hour()}
+			wh := slots[sk]
+			if wh == nil {
+				wh = &WeekdayHour{Weekday: sk.weekday, Hour: sk.hour}
+				slots[sk] = wh
+				slotSeen[sk] = map[string]bool{}
+			}
+			wh.Actions += h.Actions
+			wh.Seconds += split.Seconds
+			if !slotSeen[sk][s.ID] {
+				slotSeen[sk][s.ID] = true
+				wh.Sessions++
 			}
 		}
 	}
@@ -185,9 +248,20 @@ func Overall(rows []Summary, loc *time.Location) Overview {
 		return a.Actions > b.Actions || (a.Actions == b.Actions && a.Project < b.Project)
 	})
 	for _, d := range days {
+		d.Split = roundSplit(d.Split)
 		out.Days = append(out.Days, *d)
 	}
 	sort.Slice(out.Days, func(i, j int) bool { return out.Days[i].Day < out.Days[j].Day })
+	for _, wh := range slots {
+		wh.Seconds = roundSplit(Split{Seconds: wh.Seconds}).Seconds
+		out.Hours = append(out.Hours, *wh)
+	}
+	sort.Slice(out.Hours, func(i, j int) bool {
+		if out.Hours[i].Weekday != out.Hours[j].Weekday {
+			return out.Hours[i].Weekday < out.Hours[j].Weekday
+		}
+		return out.Hours[i].Hour < out.Hours[j].Hour
+	})
 	for _, t := range tools {
 		out.Tools = append(out.Tools, *t)
 	}

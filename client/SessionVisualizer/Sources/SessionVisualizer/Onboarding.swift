@@ -391,7 +391,7 @@ nonisolated enum OnboardingContent {
         ("magnifyingglass", "Search", "Across every session kept, by words or by meaning."),
         ("chart.bar", "Stats", "A year of days, tools, models, where the time went."),
         ("puzzlepiece.extension", "Primitives", "Skills, agents, connectors: what is installed and what is used."),
-        ("asterisk", "Claude", "How Claude Code itself is set up on this Mac."),
+        ("slider.horizontal.2.square", "Harnesses", "How Claude Code and Antigravity are set up on this Mac."),
     ]
 
     static let views = "Summary (⌘1) for what happened at a glance, Transcript (⌘2) to read it, Canvas (⌘3) and Timeline (⌘4) to see how the work went, Files (⌘5) for what it touched."

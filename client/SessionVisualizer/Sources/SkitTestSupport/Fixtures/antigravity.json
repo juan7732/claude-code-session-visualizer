@@ -1,0 +1,27 @@
+{
+  "app_data_dir": "/fixture/home/.gemini/antigravity",
+  "config_dir": "/fixture/home/.gemini/config",
+  "exists": true,
+  "conversations": 2,
+  "daemons": [
+    {
+      "pid": 5200,
+      "http_port": 55123,
+      "ls_version": "1.22.4",
+      "alive": true
+    }
+  ],
+  "mcp_servers": [],
+  "plugins": [],
+  "projects": [
+    {
+      "id": "11111111-2222-3333-4444-555555555555",
+      "name": "work",
+      "folders": [
+        "/Users/me/work"
+      ]
+    }
+  ],
+  "instructions": [],
+  "skills": []
+}

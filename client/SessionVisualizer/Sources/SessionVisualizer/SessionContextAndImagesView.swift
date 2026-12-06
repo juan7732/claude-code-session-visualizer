@@ -36,7 +36,7 @@ struct ImageList: View {
             LazyVStack(spacing: 2) {
                 ForEach(images) { image in
                     FilesListRow(selected: window.files.lightbox == image.index, symbol: image.place == "prompt" ? "person.crop.rectangle" : "wrench.adjustable",
-                                 title: "Image \(image.index + 1)", facts: "turn \(image.turn) · \(FilesContent.place(image)) · \(FilesContent.bytes(image.size))",
+                                 title: "Image \(image.index + 1)", facts: "turn \(image.turn) · \(FilesContent.place(image)) · \(image.size > 0 ? FilesContent.bytes(image.size) : "not on disk")",
                                  detail: Format.dateTime(image.at)) {
                         window.files.lightbox = image.index
                     }
@@ -137,7 +137,7 @@ struct ImageGallery: View {
                                     .background(palette.panel2, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                                     .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 Text("Image \(image.index + 1)").font(.system(size: 12.5, weight: .semibold))
-                                Text("turn \(image.turn) · \(FilesContent.place(image)) · \(FilesContent.bytes(image.size))").font(.system(size: 11.5)).foregroundStyle(palette.muted)
+                                Text("turn \(image.turn) · \(FilesContent.place(image)) · \(image.size > 0 ? FilesContent.bytes(image.size) : "not on disk")").font(.system(size: 11.5)).foregroundStyle(palette.muted)
                             }
                             .padding(10)
                             .background(palette.panel, in: RoundedRectangle(cornerRadius: Metric.radius, style: .continuous))
@@ -206,7 +206,10 @@ private struct Picture: View {
                 Pictures.cache.setObject(made, forKey: key as NSString, cost: Int(made.size.width * made.size.height * 4))
                 image = made
             } catch {
-                failure = "\(error)"
+                let raw = "\(error)"
+                failure = raw.contains("no payload in this transcript")
+                    ? "Screenshot file is no longer on disk (Antigravity transcripts store metadata only)"
+                    : raw
             }
         }
     }

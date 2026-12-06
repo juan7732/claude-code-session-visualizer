@@ -14,39 +14,57 @@ struct ClaudePage: View {
         let state = window.claude
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Claude Code on this Mac").font(.display(28))
-                switch store.claude {
-                case .loaded(let snapshot):
-                    Text(Self.stamp(snapshot, readAt: store.claudeReadAt)).font(.system(size: 13)).foregroundStyle(palette.muted)
-                    HStack(spacing: 12) {
-                        Picker("Show", selection: Binding(get: { state.tab }, set: { state.tab = $0 })) {
-                            Text("Experiments \(snapshot.experiments.count)").tag(ClaudeTab.experiments)
-                            Text("Settings \(snapshot.effective.count)").tag(ClaudeTab.settings)
-                            Text("Flags \(snapshot.flags.count)").tag(ClaudeTab.flags)
-                            Text("Projects \(snapshot.projects.count)").tag(ClaudeTab.projects)
-                            Text("Memory and skills").tag(ClaudeTab.memory)
-                            Text("State").tag(ClaudeTab.state)
-                        }
-                        .pickerStyle(.segmented).labelsHidden().fixedSize()
-                        Spacer()
-                        HStack(spacing: 6) {
-                            Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(palette.muted)
-                            TextField("Filter by name, id or value", text: Binding(get: { state.filter }, set: { state.filter = $0 }))
-                                .textFieldStyle(.plain).font(.system(size: 12.5))
-                        }
-                        .padding(.horizontal, 10).padding(.vertical, 6).frame(width: 260)
-                        .background(palette.panel, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    Text("Harnesses on this Mac").font(.display(28))
+                    Picker("Harness", selection: Binding(get: { state.harness }, set: { state.harness = $0 })) {
+                        Text("Claude Code").tag("claude")
+                        Text("Antigravity").tag("antigravity")
                     }
-                case .failed(let why):
-                    Text(why).foregroundStyle(palette.err)
-                case .loading, nil:
-                    ProgressView().controlSize(.small)
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                }
+                if state.harness == "antigravity" {
+                    antigravityHeader(state)
+                } else {
+                    switch store.claude {
+                    case .loaded(let snapshot):
+                        Text(Self.stamp(snapshot, readAt: store.claudeReadAt)).font(.system(size: 13)).foregroundStyle(palette.muted)
+                        HStack(spacing: 12) {
+                            Picker("Show", selection: Binding(get: { state.tab }, set: { state.tab = $0 })) {
+                                Text("Experiments \(snapshot.experiments.count)").tag(ClaudeTab.experiments)
+                                Text("Settings \(snapshot.effective.count)").tag(ClaudeTab.settings)
+                                Text("Flags \(snapshot.flags.count)").tag(ClaudeTab.flags)
+                                Text("Projects \(snapshot.projects.count)").tag(ClaudeTab.projects)
+                                Text("Memory and skills").tag(ClaudeTab.memory)
+                                Text("State").tag(ClaudeTab.state)
+                            }
+                            .pickerStyle(.segmented).labelsHidden().fixedSize()
+                            Spacer()
+                            filterBox(state)
+                        }
+                    case .failed(let why):
+                        Text(why).foregroundStyle(palette.err)
+                    case .loading, nil:
+                        ProgressView().controlSize(.small)
+                    }
                 }
             }
             .frame(maxWidth: Metric.wideColumn, alignment: .leading)
             .padding(.horizontal, 28).padding(.top, 22).padding(.bottom, 12)
             .frame(maxWidth: .infinity)
-            if case .loaded(let snapshot) = store.claude {
+            if state.harness == "antigravity" {
+                if case .loaded(let agSnap) = store.antigravity {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            antigravityList(agSnap, state)
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 12)
+                        .background { Panel(shadow: palette.shadow.opacity(0.6), radius: 9, y: 6) }
+                        .frame(maxWidth: Metric.wideColumn, alignment: .leading)
+                        .padding(.horizontal, 28).padding(.bottom, 60)
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+            } else if case .loaded(let snapshot) = store.claude {
                 ScrollView {
                     // One lazy stack: the flags alone are over a thousand rows.
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -62,7 +80,53 @@ struct ClaudePage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(palette.bg)
-        .task { await store.loadClaude() }
+        .task {
+            await store.loadClaude()
+            await store.loadAntigravity()
+        }
+    }
+
+    private func filterBox(_ state: ClaudeState) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(palette.muted)
+            TextField("Filter by name, id or value", text: Binding(get: { state.filter }, set: { state.filter = $0 }))
+                .textFieldStyle(.plain).font(.system(size: 12.5))
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6).frame(width: 260)
+        .background(palette.panel, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    @ViewBuilder private func antigravityHeader(_ state: ClaudeState) -> some View {
+        switch store.antigravity {
+        case .loaded(let snap):
+            Text(Self.antigravityStamp(snap, readAt: store.antigravityReadAt)).font(.system(size: 13)).foregroundStyle(palette.muted)
+            HStack(spacing: 12) {
+                Picker("Show", selection: Binding(get: { state.agTab }, set: { state.agTab = $0 })) {
+                    Text("Daemons & Settings").tag(AntigravityTab.daemons)
+                    Text("Plugins \(snap.plugins.count)").tag(AntigravityTab.plugins)
+                    Text("MCP Servers \(snap.mcpServers.count)").tag(AntigravityTab.mcp)
+                    Text("Projects \(snap.projects.count)").tag(AntigravityTab.projects)
+                    Text("Instructions & Skills").tag(AntigravityTab.instructions)
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                Spacer()
+                filterBox(state)
+            }
+        case .failed(let why):
+            Text(why).foregroundStyle(palette.err)
+        case .loading, nil:
+            ProgressView().controlSize(.small)
+        }
+    }
+
+    static func antigravityStamp(_ snap: AntigravitySnapshot, readAt: Date?) -> String {
+        var parts = [
+            "\(Format.homeRelative(snap.appDataDir)) & \(Format.homeRelative(snap.configDir))",
+            "\(snap.conversations) conversation\(snap.conversations == 1 ? "" : "s") on disk",
+            "Read-only (credentials redacted)",
+        ]
+        if let readAt { parts.append("read " + Format.dateTime(readAt)) }
+        return parts.joined(separator: " · ")
     }
 
     static func stamp(_ snapshot: ClaudeSnapshot, readAt: Date?) -> String {
@@ -220,6 +284,150 @@ extension ClaudePage {
     }
 
     fileprivate var opener: String { FileOpener.setting }
+
+    @ViewBuilder fileprivate func antigravityList(_ snap: AntigravitySnapshot, _ state: ClaudeState) -> some View {
+        let needle = state.filter.trimmingCharacters(in: .whitespaces).lowercased()
+        switch state.agTab {
+        case .daemons:
+            Heading("Language-server daemons · \(snap.daemons.count)")
+            if snap.daemons.isEmpty {
+                Text("No hub_*.json daemon records under \(Format.homeRelative(snap.appDataDir))/daemon.").font(.system(size: 12.5)).foregroundStyle(palette.muted).padding(.horizontal, 8).padding(.bottom, 6)
+            } else {
+                Columns(cells: [("STATE", 90), ("PID", 80), ("HTTP PORT", 110), ("HTTPS PORT", 110), ("LS VERSION", nil)], header: true)
+                ForEach(Array(snap.daemons.enumerated()), id: \.element.id) { index, d in
+                    Line(index: index) {
+                        Badge(text: d.alive ? "running" : "stopped", color: d.alive ? palette.ok : palette.muted).frame(width: 90, alignment: .leading)
+                        Text("\(d.pid)").font(.system(size: 12, design: .monospaced)).frame(width: 80, alignment: .leading)
+                        Text(d.httpPort.map { ":\($0)" } ?? "—").font(.system(size: 12, design: .monospaced)).foregroundStyle(palette.ink2).frame(width: 110, alignment: .leading)
+                        Text(d.httpsPort.map { ":\($0)" } ?? "—").font(.system(size: 12, design: .monospaced)).foregroundStyle(palette.ink2).frame(width: 110, alignment: .leading)
+                        Text(d.lsVersion ?? "—").font(.system(size: 12, design: .monospaced)).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            let settingKeys = (snap.settings ?? [:]).keys.sorted().filter {
+                ClaudeContent.matches(needle, $0, snap.settings?[$0]?.compact ?? "")
+            }
+            Heading("Redacted settings" + (snap.settingsPath.map { " · " + Format.homeRelative($0) } ?? "")).padding(.top, 14)
+            if settingKeys.isEmpty {
+                Text("No settings recorded.").font(.system(size: 12.5)).foregroundStyle(palette.muted).padding(.horizontal, 8)
+            } else {
+                Columns(cells: [("KEY", 320), ("VALUE", nil)], header: true)
+                ForEach(Array(settingKeys.enumerated()), id: \.element) { index, key in
+                    Line(index: index) {
+                        Text(key).font(.system(size: 12, weight: .semibold, design: .monospaced)).lineLimit(1).frame(width: 320, alignment: .leading).textSelection(.enabled)
+                        ValueText(value: snap.settings?[key] ?? .null).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            Note("Daemon CSRF tokens, OAuth state, and API keys are never read or copied by skit.")
+        case .plugins:
+            let rows = snap.plugins.filter {
+                ClaudeContent.matches(needle, $0.name, $0.displayName ?? "", $0.description ?? "", $0.skills.joined(separator: " "), $0.mcpServers.joined(separator: " "))
+            }
+            Heading("Installed plugins · \(rows.count)")
+            if rows.isEmpty {
+                Text("No plugins found under \(Format.homeRelative(snap.configDir))/plugins.").font(.system(size: 12.5)).foregroundStyle(palette.muted).padding(.horizontal, 8)
+            } else {
+                Columns(cells: [("PLUGIN", 220), ("STATE", 84), ("PROVIDES", 240), ("DESCRIPTION", nil)], header: true)
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, p in
+                    let provides = [
+                        p.skills.isEmpty ? nil : "\(p.skills.count) skill\(p.skills.count == 1 ? "" : "s")",
+                        p.agents.isEmpty ? nil : "\(p.agents.count) agent\(p.agents.count == 1 ? "" : "s")",
+                        p.mcpServers.isEmpty ? nil : "\(p.mcpServers.count) MCP",
+                        p.hasRules == true ? "rules" : nil,
+                        p.hasHooks == true ? "hooks" : nil,
+                    ].compactMap { $0 }.joined(separator: " · ")
+                    Line(index: index) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(p.displayName ?? p.name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                            Text(p.dir + (p.version.map { " · v\($0)" } ?? "")).font(.system(size: 11, design: .monospaced)).foregroundStyle(palette.muted).lineLimit(1)
+                        }
+                        .frame(width: 220, alignment: .leading)
+                        Badge(text: p.disabled == true ? "disabled" : "enabled", color: p.disabled == true ? palette.muted : palette.ok)
+                            .frame(width: 84, alignment: .leading)
+                        Text(provides.isEmpty ? "—" : provides).font(.system(size: 12)).foregroundStyle(palette.ink2).lineLimit(1).frame(width: 240, alignment: .leading)
+                        Text(p.description ?? "").font(.system(size: 12)).foregroundStyle(palette.muted).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+        case .mcp:
+            let rows = snap.mcpServers.filter { ClaudeContent.matches(needle, $0.name, $0.scope, $0.program ?? "", $0.url ?? "") }
+            Heading("Configured MCP servers · \(rows.count)")
+            if rows.isEmpty {
+                Text("No MCP servers configured in mcp_config.json.").font(.system(size: 12.5)).foregroundStyle(palette.muted).padding(.horizontal, 8)
+            } else {
+                Columns(cells: [("SERVER", 240), ("SCOPE", 180), ("TRANSPORT", 90), ("TARGET", nil)], header: true)
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, srv in
+                    Line(index: index) {
+                        HStack(spacing: 6) {
+                            Text(srv.name).font(.system(size: 12, weight: .semibold, design: .monospaced)).lineLimit(1)
+                            if srv.disabled == true { Badge(text: "disabled", color: palette.muted) }
+                        }
+                        .frame(width: 240, alignment: .leading)
+                        Text(srv.scope).font(.system(size: 12)).foregroundStyle(palette.ink2).lineLimit(1).frame(width: 180, alignment: .leading)
+                        Badge(text: srv.transport, color: palette.plug).frame(width: 90, alignment: .leading)
+                        Text(srv.program ?? srv.url ?? "—").font(.system(size: 12, design: .monospaced)).foregroundStyle(palette.muted).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            Note("Command arguments, environment variables, and HTTP headers are omitted so tokens stay private.")
+        case .projects:
+            let rows = snap.projects.filter { ClaudeContent.matches(needle, $0.name ?? "", $0.id, $0.folders.joined(separator: " ")) }
+            Heading("Projects Antigravity knows · \(rows.count)")
+            if rows.isEmpty {
+                Text("No project mappings under \(Format.homeRelative(snap.configDir))/projects.").font(.system(size: 12.5)).foregroundStyle(palette.muted).padding(.horizontal, 8)
+            } else {
+                Columns(cells: [("NAME", 220), ("FOLDERS", nil), ("ID", 260)], header: true)
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, proj in
+                    Line(index: index) {
+                        Text(proj.name ?? "(unnamed)").font(.system(size: 12.5, weight: .semibold)).lineLimit(1).frame(width: 220, alignment: .leading)
+                        Text(proj.folders.map { Format.homeRelative($0) }.joined(separator: ", "))
+                            .font(.system(size: 12, design: .monospaced)).foregroundStyle(palette.ink2).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                        Text(proj.id).font(.system(size: 11, design: .monospaced)).foregroundStyle(palette.muted).lineLimit(1).frame(width: 260, alignment: .leading)
+                    }
+                }
+            }
+        case .instructions:
+            let inst = snap.instructions.filter { ClaudeContent.matches(needle, $0.path, $0.kind, $0.project ?? "") }
+            Heading("Instruction files (GEMINI.md & AGENTS.md) · \(inst.count)")
+            if inst.isEmpty {
+                Text("None found.").font(.system(size: 12.5)).foregroundStyle(palette.muted).padding(.horizontal, 8)
+            } else {
+                Columns(cells: [("FILE", nil), ("PROJECT", 260), ("LINES", 70), ("SIZE", 80), ("CHANGED", 130)], header: true)
+                ForEach(Array(inst.enumerated()), id: \.element.id) { index, file in
+                    Line(index: index) {
+                        Text(Format.homeRelative(file.path)).font(.system(size: 12, design: .monospaced)).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                        Text(ClaudeContent.projectName(file.project)).font(.system(size: 12.5)).foregroundStyle(palette.ink2).lineLimit(1).frame(width: 260, alignment: .leading)
+                        Text("\(file.lines)").font(.system(size: 12.5)).monospacedDigit().frame(width: 70, alignment: .trailing)
+                        Text(FilesContent.bytes(file.bytes)).font(.system(size: 12.5)).monospacedDigit().frame(width: 80, alignment: .trailing)
+                        Text(Format.dateTime(file.modified)).font(.system(size: 12)).foregroundStyle(palette.muted).frame(width: 130, alignment: .trailing)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { FileOpener.open(file.path, with: opener) }
+                    .contextMenu {
+                        FileOpener.buttons(file.path, with: opener)
+                        Button("Copy Path") { Exporter.copy(file.path) }
+                    }
+                }
+            }
+            let skills = snap.skills.filter { ClaudeContent.matches(needle, $0.name, $0.scope, $0.path) }
+            Heading("Skills · \(skills.count)").padding(.top, 14)
+            Columns(cells: [("SKILL", 240), ("SCOPE", 160), ("WHERE", nil)], header: true)
+            ForEach(Array(skills.enumerated()), id: \.element.id) { index, skill in
+                Line(index: index) {
+                    Text(skill.name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1).frame(width: 240, alignment: .leading)
+                    Badge(text: skill.scope, color: skill.scope == "builtin" ? palette.muted : palette.accent).frame(width: 160, alignment: .leading)
+                    Text(Format.homeRelative(skill.path)).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(palette.ink2).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { FileOpener.open(skill.path, with: opener) }
+                .contextMenu {
+                    FileOpener.buttons(skill.path, with: opener)
+                    Button("Copy Path") { Exporter.copy(skill.path) }
+                }
+            }
+        }
+    }
 }
 
 /// What the Claude page matches and writes out.

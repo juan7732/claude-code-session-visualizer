@@ -41,6 +41,12 @@ var opaque = regexp.MustCompile(`^[A-Za-z0-9+/=_-]{32,}$`)
 // SPEC: docs/tenets.md, "Everything stays on the user's machine": settings.json
 // is where people put ANTHROPIC_API_KEY (under env) and the command that
 // prints one (apiKeyHelper), and `skit claude --json` is made to be pasted.
+// RedactMap returns a copy of m with credentials, tokens, headers, and opaque
+// secret strings replaced by NotShown. Shared by harness configuration readers.
+func RedactMap(m map[string]any) map[string]any {
+	return redactSettings(m)
+}
+
 func redactSettings(m map[string]any) map[string]any {
 	out := make(map[string]any, len(m))
 	for k, v := range m {

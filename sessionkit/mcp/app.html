@@ -1,0 +1,1023 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SessionKit</title>
+    <style>
+      :root {
+        --bg-1: var(--color-background-primary, #131417);
+        --bg-2: var(--color-background-secondary, #1b1d22);
+        --bg-3: var(--color-background-tertiary, #24272f);
+        --ink-1: var(--color-text-primary, #ededf0);
+        --ink-2: var(--color-text-secondary, #a2a6b3);
+        --ink-3: var(--color-text-tertiary, #727684);
+        --line: var(--color-border-primary, rgba(255, 255, 255, 0.1));
+        --accent: var(--color-background-info, #d97757);
+        --claude: #d97757;
+        --ag: #4da3ff;
+        --ok: #3fb950;
+        --warn: #d29922;
+        --err: #f85149;
+        --sans: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+        --mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+        --radius: var(--border-radius-md, 8px);
+      }
+      html[data-theme="light"] {
+        --bg-1: var(--color-background-primary, #faf9f6);
+        --bg-2: var(--color-background-secondary, #f1efe9);
+        --bg-3: var(--color-background-tertiary, #e6e3da);
+        --ink-1: var(--color-text-primary, #1c1c1e);
+        --ink-2: var(--color-text-secondary, #55565c);
+        --ink-3: var(--color-text-tertiary, #80828a);
+        --line: var(--color-border-primary, rgba(0, 0, 0, 0.1));
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        height: 100vh;
+        overflow: hidden;
+        background: var(--bg-1);
+        color: var(--ink-1);
+        font-family: var(--sans);
+        font-size: 13px;
+        line-height: 1.45;
+      }
+      .shell {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+      }
+      .topbar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 9px 12px;
+        border-bottom: 1px solid var(--line);
+        background: var(--bg-2);
+        flex-shrink: 0;
+        flex-wrap: wrap;
+      }
+      .brand {
+        font-weight: 700;
+        font-size: 13px;
+        letter-spacing: 0.01em;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-right: 4px;
+      }
+      .brand-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 99px;
+        background: var(--claude);
+        box-shadow: 4px 0 0 var(--ag);
+        margin-right: 4px;
+      }
+      .tabs,
+      .pills {
+        display: flex;
+        gap: 3px;
+        background: var(--bg-3);
+        padding: 2px;
+        border-radius: 7px;
+      }
+      button {
+        font-family: inherit;
+        font-size: 12px;
+        color: var(--ink-2);
+        background: transparent;
+        border: 0;
+        padding: 4px 8px;
+        border-radius: 5px;
+        cursor: pointer;
+      }
+      button:hover {
+        color: var(--ink-1);
+      }
+      button.active {
+        background: var(--bg-1);
+        color: var(--ink-1);
+        font-weight: 600;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+      }
+      .btn-outline {
+        border: 1px solid var(--line);
+        background: var(--bg-2);
+        color: var(--ink-1);
+        padding: 4px 9px;
+        border-radius: 6px;
+      }
+      .btn-outline:hover {
+        background: var(--bg-3);
+      }
+      .spacer {
+        flex: 1;
+      }
+      .main {
+        flex: 1;
+        overflow-y: auto;
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .card {
+        background: var(--bg-2);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 10px 12px;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .row-item {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 9px 11px;
+        background: var(--bg-2);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        cursor: pointer;
+        text-align: left;
+        width: 100%;
+      }
+      .row-item:hover {
+        border-color: var(--ink-3);
+      }
+      .title {
+        font-weight: 600;
+        color: var(--ink-1);
+        font-size: 13px;
+      }
+      .meta {
+        font-size: 11.5px;
+        color: var(--ink-2);
+        font-family: var(--mono);
+      }
+      .muted {
+        color: var(--ink-2);
+        font-size: 12px;
+      }
+      .badge {
+        display: inline-block;
+        font-size: 10px;
+        font-weight: 600;
+        padding: 1px 6px;
+        border-radius: 99px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .badge-claude {
+        background: rgba(217, 119, 87, 0.18);
+        color: var(--claude);
+      }
+      .badge-ag {
+        background: rgba(77, 163, 255, 0.18);
+        color: var(--ag);
+      }
+      .badge-live {
+        background: rgba(63, 185, 80, 0.18);
+        color: var(--ok);
+      }
+      .search-bar {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+      input[type="text"],
+      select {
+        background: var(--bg-2);
+        color: var(--ink-1);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 6px 9px;
+        font-family: inherit;
+        font-size: 12.5px;
+      }
+      input[type="text"] {
+        flex: 1;
+      }
+      .stats-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+        gap: 8px;
+      }
+      .stat-box {
+        background: var(--bg-2);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 8px 10px;
+      }
+      .stat-val {
+        font-size: 18px;
+        font-weight: 700;
+        font-family: var(--mono);
+      }
+      .stat-lbl {
+        font-size: 10.5px;
+        text-transform: uppercase;
+        color: var(--ink-3);
+        letter-spacing: 0.05em;
+      }
+      .chapter-bar {
+        height: 5px;
+        border-radius: 3px;
+        background: var(--bg-3);
+        overflow: hidden;
+        margin-top: 3px;
+      }
+      .chapter-fill {
+        height: 100%;
+        background: var(--ok);
+      }
+      pre.code {
+        margin: 6px 0 0;
+        padding: 10px;
+        background: var(--bg-1);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        font-family: var(--mono);
+        font-size: 11.5px;
+        white-space: pre-wrap;
+        word-break: break-word;
+        max-height: 360px;
+        overflow-y: auto;
+      }
+      .snippet {
+        font-size: 12px;
+        color: var(--ink-2);
+        border-left: 2px solid var(--line);
+        padding-left: 8px;
+        margin-top: 3px;
+      }
+      .status-banner {
+        font-size: 11.5px;
+        color: var(--ink-2);
+        padding: 4px 12px;
+        border-top: 1px solid var(--line);
+        background: var(--bg-2);
+        display: flex;
+        justify-content: space-between;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <div class="topbar">
+        <div class="brand"><span class="brand-dot"></span>SessionKit</div>
+        <div class="tabs" id="tabs">
+          <button data-tab="sessions" class="active">Sessions</button>
+          <button data-tab="now">Now</button>
+          <button data-tab="search">Search</button>
+          <button data-tab="artifacts">Artifacts</button>
+          <button data-tab="stats">Stats</button>
+        </div>
+        <div class="spacer"></div>
+        <div class="pills" id="harness-filter">
+          <button data-h="" class="active">All</button>
+          <button data-h="claude">Claude</button>
+          <button data-h="antigravity">AG</button>
+        </div>
+        <button class="btn-outline" id="refresh-btn" title="Refresh from archive">↻</button>
+      </div>
+      <div class="main" id="main">
+        <div class="muted">Connecting to SessionKit MCP server…</div>
+      </div>
+      <div class="status-banner">
+        <span id="status-left">Local archive · read-only</span>
+        <span id="status-right"></span>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        let nextId = 1;
+        const pending = new Map();
+        let hostCapabilities = {};
+        const state = {
+          tab: "sessions",
+          harness: "",
+          dashboard: null,
+          detail: null,
+          searchQuery: "",
+          searchMode: "hybrid",
+          searchHits: [],
+          searchNote: "",
+          artifactPreview: null,
+          loading: false,
+          error: "",
+        };
+
+        function send(msg) {
+          window.parent.postMessage(msg, "*");
+        }
+
+        function request(method, params) {
+          const id = nextId++;
+          send({ jsonrpc: "2.0", id, method, params: params || {} });
+          return new Promise((resolve, reject) => {
+            pending.set(id, { resolve, reject });
+          });
+        }
+
+        function applyHostContext(ctx) {
+          if (!ctx) return;
+          if (ctx.theme === "light" || ctx.theme === "dark") {
+            document.documentElement.setAttribute("data-theme", ctx.theme);
+          }
+          const vars = ctx.styles && ctx.styles.variables;
+          if (vars && typeof vars === "object") {
+            for (const [k, v] of Object.entries(vars)) {
+              if (typeof v === "string") {
+                document.documentElement.style.setProperty(k, v);
+              }
+            }
+          }
+        }
+
+        window.addEventListener("message", (ev) => {
+          const msg = ev.data;
+          if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
+
+          if (msg.id !== undefined && (msg.result !== undefined || msg.error !== undefined)) {
+            const waiter = pending.get(msg.id);
+            if (waiter) {
+              pending.delete(msg.id);
+              if (msg.error) waiter.reject(new Error(msg.error.message || "RPC error"));
+              else waiter.resolve(msg.result);
+            }
+            return;
+          }
+
+          if (msg.method === "ping" && msg.id !== undefined) {
+            send({ jsonrpc: "2.0", id: msg.id, result: {} });
+            return;
+          }
+          if (msg.method === "ui/resource-teardown" && msg.id !== undefined) {
+            send({ jsonrpc: "2.0", id: msg.id, result: {} });
+            return;
+          }
+          if (msg.method === "ui/notifications/host-context-changed") {
+            applyHostContext(msg.params);
+            return;
+          }
+          if (msg.method === "ui/notifications/tool-input") {
+            const args = (msg.params && msg.params.arguments) || {};
+            if (args.tab) state.tab = args.tab;
+            if (args.query) state.searchQuery = args.query;
+            syncTabButtons();
+            return;
+          }
+          if (msg.method === "ui/notifications/tool-result") {
+            handleInitialToolResult(msg.params || {});
+          }
+        });
+
+        async function callAppTool(name, args) {
+          const res = await request("tools/call", { name, arguments: args || {} });
+          if (res && res.isError) {
+            const txt = (res.content && res.content[0] && res.content[0].text) || "Tool failed";
+            throw new Error(txt);
+          }
+          return (res && res.structuredContent) || {};
+        }
+
+        function handleInitialToolResult(res) {
+          if (res.isError) {
+            state.error = (res.content && res.content[0] && res.content[0].text) || "Error";
+            render();
+            return;
+          }
+          const sc = res.structuredContent || {};
+          if (sc.view === "search") {
+            state.tab = "search";
+            state.searchQuery = sc.query || state.searchQuery;
+            state.searchMode = sc.mode || "hybrid";
+            state.searchHits = sc.hits || [];
+            state.searchNote = sc.note || "";
+          } else if (sc.view === "session_detail" && sc.detail) {
+            state.detail = sc.detail;
+            state.tab = "sessions";
+          } else if (sc.view === "artifacts") {
+            state.tab = "artifacts";
+            if (!state.dashboard) state.dashboard = {};
+            state.dashboard.artifacts = sc.artifacts || [];
+          } else if (sc.dashboard) {
+            state.dashboard = sc.dashboard;
+            if (sc.tab) state.tab = sc.tab;
+            if (sc.detail) state.detail = sc.detail;
+            if (sc.query) {
+              state.tab = "search";
+              state.searchQuery = sc.query;
+              state.searchHits = sc.hits || [];
+            }
+          }
+          syncTabButtons();
+          render();
+          if (!state.dashboard) {
+            loadDashboard(false);
+          }
+        }
+
+        async function loadDashboard(showSpinner = true) {
+          if (showSpinner) {
+            state.loading = true;
+            render();
+          }
+          try {
+            const data = await callAppTool("app_dashboard", { harness: state.harness });
+            state.dashboard = data;
+            state.error = "";
+          } catch (e) {
+            state.error = e.message;
+          } finally {
+            state.loading = false;
+            render();
+          }
+        }
+
+        async function openSession(id) {
+          state.loading = true;
+          state.artifactPreview = null;
+          render();
+          try {
+            const data = await callAppTool("app_session_detail", { id });
+            state.detail = data;
+            state.error = "";
+          } catch (e) {
+            state.error = e.message;
+          } finally {
+            state.loading = false;
+            render();
+          }
+        }
+
+        async function runSearch() {
+          if (!state.searchQuery.trim()) return;
+          state.loading = true;
+          render();
+          try {
+            const data = await callAppTool("app_search", {
+              query: state.searchQuery.trim(),
+              mode: state.searchMode,
+              harness: state.harness,
+              limit: 25,
+            });
+            state.searchHits = data.hits || [];
+            state.searchNote = data.note || "";
+            state.error = "";
+          } catch (e) {
+            state.error = e.message;
+          } finally {
+            state.loading = false;
+            render();
+          }
+        }
+
+        async function previewArtifact(session, path) {
+          state.loading = true;
+          render();
+          try {
+            const data = await callAppTool("app_read_artifact", { session, path });
+            state.artifactPreview = data;
+          } catch (e) {
+            state.error = e.message;
+          } finally {
+            state.loading = false;
+            render();
+          }
+        }
+
+        function openInAuxPane(filePath) {
+          if (!filePath) return;
+          const uri = filePath.startsWith("file://") ? filePath : "file://" + filePath;
+          request("com.google.antigravity/toggle-aux-pane", { type: "artifact", uri }).catch(() => {});
+        }
+
+        function attachToContext(text) {
+          if (!hostCapabilities.updateModelContext) return;
+          request("ui/update-model-context", {
+            content: [{ type: "text", text }],
+          })
+            .then(() => {
+              document.getElementById("status-right").textContent = "Attached to model context";
+            })
+            .catch(() => {});
+        }
+
+        function askInChat(text) {
+          if (!hostCapabilities.message) return;
+          request("ui/message", {
+            role: "user",
+            content: [{ type: "text", text }],
+          }).catch(() => {});
+        }
+
+        function esc(s) {
+          return String(s == null ? "" : s)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+        }
+
+        function badgeFor(h) {
+          if (h === "antigravity") return '<span class="badge badge-ag">AG</span>';
+          return '<span class="badge badge-claude">Claude</span>';
+        }
+
+        function dur(sec) {
+          const s = Math.round(Number(sec) || 0);
+          if (s < 60) return s + "s";
+          if (s < 3600) return Math.floor(s / 60) + "m " + String(s % 60).padStart(2, "0") + "s";
+          return Math.floor(s / 3600) + "h " + String(Math.floor((s % 3600) / 60)).padStart(2, "0") + "m";
+        }
+
+        function syncTabButtons() {
+          document.querySelectorAll("#tabs button").forEach((b) => {
+            b.classList.toggle("active", b.dataset.tab === state.tab);
+          });
+          document.querySelectorAll("#harness-filter button").forEach((b) => {
+            b.classList.toggle("active", b.dataset.h === state.harness);
+          });
+        }
+
+        function render() {
+          const el = document.getElementById("main");
+          const statusLeft = document.getElementById("status-left");
+          const d = state.dashboard || {};
+          if (d.overview) {
+            statusLeft.textContent =
+              d.overview.sessions + " sessions · " + dur((d.overview.time && d.overview.time.seconds) || 0) + " active";
+          }
+
+          let html = "";
+          if (state.error) {
+            html += '<div class="card" style="border-color:var(--err);color:var(--err)">' + esc(state.error) + "</div>";
+          }
+          if (state.loading) {
+            html += '<div class="muted">Loading…</div>';
+          }
+
+          if (state.artifactPreview) {
+            const ap = state.artifactPreview;
+            const disk = ap.disk_path || ap.source_path || ap.archive_path || "";
+            html +=
+              '<div class="row"><button class="btn-outline" id="back-artifact">← Back</button><span class="title">' +
+              esc(ap.name || ap.title || ap.path) +
+              '</span><div class="spacer"></div>';
+            if (disk) {
+              html += '<button class="btn-outline" data-open-path="' + esc(disk) + '">Open in Pane</button>';
+            }
+            html += "</div>";
+            html +=
+              '<div class="card"><div class="meta">' +
+              esc(ap.kind) +
+              " · " +
+              esc(ap.name || ap.path) +
+              (ap.summary ? " · " + esc(ap.summary) : "") +
+              "</div>";
+            html +=
+              '<pre class="code">' +
+              esc(ap.text || (ap.reason ? "(" + ap.reason + " artifact)" : "(empty)")) +
+              "</pre></div>";
+            el.innerHTML = html;
+            bindDynamic(el);
+            return;
+          }
+
+          if (state.detail && state.tab === "sessions") {
+            html += renderDetail(state.detail);
+            el.innerHTML = html;
+            bindDynamic(el);
+            return;
+          }
+
+          if (state.tab === "sessions") {
+            const list = (d.sessions || []).filter((s) => !state.harness || s.harness === state.harness);
+            if (!list.length && !state.loading) {
+              html += '<div class="muted">No sessions matched.</div>';
+            }
+            for (const s of list) {
+              const cost = s.cost_usd != null ? " · $" + Number(s.cost_usd).toFixed(2) : "";
+              html +=
+                '<button class="row-item" data-session="' +
+                esc(s.id) +
+                '">' +
+                '<div class="row">' +
+                badgeFor(s.harness) +
+                '<span class="title">' +
+                esc(s.title || s.id.slice(0, 8)) +
+                "</span></div>" +
+                '<div class="meta">' +
+                esc(s.project || s.cwd || "") +
+                " · " +
+                s.turns +
+                " turns · " +
+                s.requests +
+                " actions · " +
+                (s.in_turns || s.duration || "") +
+                cost +
+                "</div>" +
+                "</button>";
+            }
+          } else if (state.tab === "now") {
+            const nowList = ((d.now && d.now.sessions) || []).filter(
+              (s) => !state.harness || s.harness === state.harness,
+            );
+            if (!nowList.length) {
+              html += '<div class="muted">No sessions active in the recent window.</div>';
+            }
+            for (const s of nowList) {
+              html +=
+                '<button class="row-item" data-session="' +
+                esc(s.id) +
+                '">' +
+                '<div class="row">' +
+                badgeFor(s.harness) +
+                '<span class="badge badge-live">' +
+                esc(s.state) +
+                '</span><span class="title">' +
+                esc(s.title || s.id.slice(0, 8)) +
+                "</span></div>" +
+                '<div class="meta">' +
+                esc(s.doing || s.waiting_for || s.cwd || "") +
+                "</div>" +
+                "</button>";
+            }
+          } else if (state.tab === "search") {
+            html +=
+              '<div class="search-bar">' +
+              '<input type="text" id="q-input" placeholder="Search prompts, replies, prose tool outputs…" value="' +
+              esc(state.searchQuery) +
+              '" />' +
+              '<select id="q-mode">' +
+              '<option value="hybrid"' +
+              (state.searchMode === "hybrid" ? " selected" : "") +
+              ">Hybrid</option>" +
+              '<option value="meaning"' +
+              (state.searchMode === "meaning" ? " selected" : "") +
+              ">Meaning</option>" +
+              '<option value="keyword"' +
+              (state.searchMode === "keyword" ? " selected" : "") +
+              ">Keyword</option>" +
+              "</select>" +
+              '<button class="btn-outline" id="q-go">Search</button>' +
+              "</div>";
+            if (state.searchNote) {
+              html += '<div class="muted">' + esc(state.searchNote) + "</div>";
+            }
+            for (const h of state.searchHits) {
+              const score = h.cosine ? " · cos " + Number(h.cosine).toFixed(2) : "";
+              html +=
+                '<button class="row-item" data-session="' +
+                esc(h.session) +
+                '">' +
+                '<div class="row">' +
+                badgeFor(h.harness) +
+                '<span class="title">' +
+                esc(h.title || h.session.slice(0, 8)) +
+                '</span><span class="meta">turn ' +
+                h.turn +
+                " · " +
+                esc(h.kind) +
+                score +
+                "</span></div>" +
+                '<div class="snippet">' +
+                esc(h.snippet) +
+                "</div>" +
+                "</button>";
+            }
+          } else if (state.tab === "artifacts") {
+            const arts = (d.artifacts || []).filter((a) => !state.harness || a.harness === state.harness);
+            if (!arts.length) {
+              html += '<div class="muted">No deliverables indexed yet.</div>';
+            }
+            for (const a of arts) {
+              const nm = a.name || a.path || "";
+              html +=
+                '<button class="row-item" data-art-session="' +
+                esc(a.session) +
+                '" data-art-path="' +
+                esc(nm) +
+                '">' +
+                '<div class="row">' +
+                badgeFor(a.harness) +
+                '<span class="title">' +
+                esc(nm) +
+                '</span><span class="meta">' +
+                esc(a.kind) +
+                "</span></div>" +
+                (a.summary ? '<div class="muted">' + esc(a.summary) + "</div>" : "") +
+                '<div class="meta">' +
+                esc(a.session_title || a.session.slice(0, 8)) +
+                " · " +
+                Number(a.bytes || 0) +
+                " B</div>" +
+                "</button>";
+            }
+          } else if (state.tab === "stats" && d.overview) {
+            const o = d.overview;
+            const t = o.totals || {};
+            html += '<div class="stats-grid">';
+            html += statBox(o.sessions, "Sessions");
+            html += statBox(dur((o.time && o.time.seconds) || 0), "Active Time");
+            html += statBox(t.turns || 0, "Turns");
+            html += statBox(t.actions || 0, "Actions");
+            html += statBox(t.tool_calls || 0, "Tool Calls");
+            html += statBox(t.cost_usd != null ? "$" + Number(t.cost_usd).toFixed(2) : "—", "API-Equiv");
+            html += "</div>";
+            const recentDays = (o.days || []).slice(-14).reverse();
+            if (recentDays.length) {
+              const maxSec = Math.max(1, ...recentDays.map((x) => x.seconds || 0));
+              html +=
+                '<div class="card"><div class="title" style="margin-bottom:6px">Recent active days (' +
+                esc(o.timezone) +
+                ")</div>";
+              for (const day of recentDays) {
+                const pct = Math.round(((day.seconds || 0) / maxSec) * 100);
+                html +=
+                  '<div style="margin-bottom:6px"><div class="row"><span class="meta">' +
+                  esc(day.day) +
+                  '</span><span class="spacer"></span><span class="meta">' +
+                  dur(day.seconds || 0) +
+                  " active · " +
+                  day.actions +
+                  " actions · " +
+                  (day.sessions ? day.sessions.length : 0) +
+                  " sess</span></div>" +
+                  '<div class="chapter-bar"><div class="chapter-fill" style="width:' +
+                  Math.max(3, pct) +
+                  '%"></div></div></div>';
+              }
+              html += "</div>";
+            }
+          }
+
+          el.innerHTML = html;
+          bindDynamic(el);
+        }
+
+        function statBox(val, lbl) {
+          return (
+            '<div class="stat-box"><div class="stat-val">' +
+            esc(val) +
+            '</div><div class="stat-lbl">' +
+            esc(lbl) +
+            "</div></div>"
+          );
+        }
+
+        function renderDetail(det) {
+          const s = det.summary || {};
+          let html =
+            '<div class="row"><button class="btn-outline" id="back-sessions">← Sessions</button>' +
+            badgeFor(s.harness) +
+            '<span class="title">' +
+            esc(s.title || s.id) +
+            '</span><div class="spacer"></div>';
+          if (hostCapabilities.updateModelContext) {
+            html += '<button class="btn-outline" id="attach-ctx">Attach to Prompt</button>';
+          }
+          if (hostCapabilities.message) {
+            html += '<button class="btn-outline" id="ask-chat">Ask in Chat</button>';
+          }
+          html += "</div>";
+
+          html += '<div class="stats-grid">';
+          html += statBox(s.turns || 0, "Turns");
+          html += statBox(s.requests || 0, "Actions");
+          html += statBox(s.tool_calls || 0, "Tool Calls");
+          html += statBox(s.in_turns || s.duration || "0s", "Active Time");
+          html += "</div>";
+
+          if (det.chapters && det.chapters.length) {
+            const maxSec = Math.max(1, ...det.chapters.map((c) => c.seconds || 0));
+            html +=
+              '<div class="card"><div class="title" style="margin-bottom:6px">Chapters (' +
+              det.chapters.length +
+              ")</div>";
+            for (const c of det.chapters) {
+              const pct = Math.round(((c.seconds || 0) / maxSec) * 100);
+              html +=
+                '<div style="margin-bottom:6px"><div class="row"><span class="meta">[' +
+                esc(c.status || "done") +
+                "]</span><span>" +
+                esc(c.title) +
+                '</span><span class="spacer"></span><span class="meta">' +
+                (c.actions || 0) +
+                " actions · " +
+                dur(c.seconds || 0) +
+                " active</span></div>" +
+                '<div class="chapter-bar"><div class="chapter-fill" style="width:' +
+                Math.max(4, pct) +
+                '%"></div></div></div>';
+            }
+            html += "</div>";
+          }
+
+          if (det.artifacts && det.artifacts.length) {
+            html +=
+              '<div class="card"><div class="title" style="margin-bottom:6px">Artifacts (' +
+              det.artifacts.length +
+              ")</div>";
+            for (const a of det.artifacts) {
+              const nm = a.name || a.path || "";
+              html +=
+                '<div class="row" style="padding:4px 0;border-bottom:1px solid var(--line)">' +
+                '<button class="btn-outline" data-art-session="' +
+                esc(s.id) +
+                '" data-art-path="' +
+                esc(nm) +
+                '">Preview</button>' +
+                "<span>" +
+                esc(nm) +
+                '</span><span class="meta">' +
+                esc(a.kind) +
+                "</span></div>";
+            }
+            html += "</div>";
+          }
+
+          if (det.files && det.files.length) {
+            html +=
+              '<div class="card"><div class="title" style="margin-bottom:6px">Touched Files (' +
+              det.files.length +
+              ")</div>";
+            for (const f of det.files.slice(0, 20)) {
+              html +=
+                '<div class="row" style="padding:3px 0">' +
+                '<span class="meta" style="flex:1;overflow:hidden;text-overflow:ellipsis">' +
+                esc(f.path) +
+                "</span>" +
+                '<span class="meta">' +
+                f.writes +
+                "w / " +
+                f.reads +
+                "r</span>" +
+                '<button class="btn-outline" data-open-path="' +
+                esc(f.path) +
+                '">Pane</button>' +
+                "</div>";
+            }
+            html += "</div>";
+          }
+
+          if (det.turns && det.turns.length) {
+            html +=
+              '<div class="card"><div class="title" style="margin-bottom:6px">Turns (' + det.turns.length + ")</div>";
+            for (const t of det.turns) {
+              html +=
+                '<div style="padding:6px 0;border-bottom:1px solid var(--line)">' +
+                '<div class="meta">Turn ' +
+                t.index +
+                " · " +
+                t.actions +
+                " actions · " +
+                t.tool_calls +
+                " calls</div>" +
+                (t.prompt ? '<div style="margin-top:2px"><strong>Prompt:</strong> ' + esc(t.prompt) + "</div>" : "") +
+                (t.reply ? '<div class="snippet">' + esc(t.reply) + "</div>" : "") +
+                "</div>";
+            }
+            html += "</div>";
+          }
+          return html;
+        }
+
+        function bindDynamic(el) {
+          el.querySelectorAll("[data-session]").forEach((btn) => {
+            btn.addEventListener("click", () => openSession(btn.dataset.session));
+          });
+          el.querySelectorAll("[data-art-path]").forEach((btn) => {
+            btn.addEventListener("click", () => previewArtifact(btn.dataset.artSession, btn.dataset.artPath));
+          });
+          el.querySelectorAll("[data-open-path]").forEach((btn) => {
+            btn.addEventListener("click", (e) => {
+              e.stopPropagation();
+              openInAuxPane(btn.dataset.openPath);
+            });
+          });
+          const backBtn = el.querySelector("#back-sessions");
+          if (backBtn) {
+            backBtn.addEventListener("click", () => {
+              state.detail = null;
+              render();
+            });
+          }
+          const backArt = el.querySelector("#back-artifact");
+          if (backArt) {
+            backArt.addEventListener("click", () => {
+              state.artifactPreview = null;
+              render();
+            });
+          }
+          const qInput = el.querySelector("#q-input");
+          const qMode = el.querySelector("#q-mode");
+          const qGo = el.querySelector("#q-go");
+          if (qInput && qGo) {
+            qInput.addEventListener("input", () => {
+              state.searchQuery = qInput.value;
+            });
+            qInput.addEventListener("keydown", (e) => {
+              if (e.key === "Enter") runSearch();
+            });
+            if (qMode) {
+              qMode.addEventListener("change", () => {
+                state.searchMode = qMode.value;
+              });
+            }
+            qGo.addEventListener("click", runSearch);
+          }
+          const attachBtn = el.querySelector("#attach-ctx");
+          if (attachBtn && state.detail && state.detail.summary) {
+            const s = state.detail.summary;
+            attachBtn.addEventListener("click", () => {
+              attachToContext(
+                "SessionKit context — " +
+                  (s.title || s.id) +
+                  " (" +
+                  s.id +
+                  ", " +
+                  s.harness +
+                  "): " +
+                  s.turns +
+                  " turns, " +
+                  s.requests +
+                  " actions, cwd " +
+                  (s.cwd || s.project || ""),
+              );
+            });
+          }
+          const askBtn = el.querySelector("#ask-chat");
+          if (askBtn && state.detail && state.detail.summary) {
+            const s = state.detail.summary;
+            askBtn.addEventListener("click", () => {
+              askInChat(
+                "Summarize the key decisions and open follow-ups from session " +
+                  s.id.slice(0, 8) +
+                  " (" +
+                  (s.title || "untitled") +
+                  ").",
+              );
+            });
+          }
+        }
+
+        document.querySelectorAll("#tabs button").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            state.tab = btn.dataset.tab;
+            state.detail = null;
+            state.artifactPreview = null;
+            syncTabButtons();
+            render();
+          });
+        });
+
+        document.querySelectorAll("#harness-filter button").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            state.harness = btn.dataset.h;
+            syncTabButtons();
+            loadDashboard(false);
+          });
+        });
+
+        document.getElementById("refresh-btn").addEventListener("click", () => loadDashboard(true));
+
+        async function boot() {
+          try {
+            const initRes = await request("ui/initialize", {
+              appInfo: { name: "SessionKit", version: "0.5.0" },
+              appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
+              protocolVersion: "2026-01-26",
+            });
+            if (initRes) {
+              hostCapabilities = initRes.hostCapabilities || {};
+              applyHostContext(initRes.hostContext);
+            }
+            send({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
+            setTimeout(() => {
+              if (!state.dashboard && !state.detail && !state.searchHits.length) {
+                loadDashboard(true);
+              }
+            }, 250);
+          } catch (e) {
+            state.error = e.message;
+            render();
+          }
+        }
+
+        boot();
+      })();
+    </script>
+  </body>
+</html>

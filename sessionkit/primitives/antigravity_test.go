@@ -19,6 +19,7 @@ func TestAntigravityPrimitivesDiscoveryAndRedaction(t *testing.T) {
 	for _, d := range []string{
 		claudeDir,
 		filepath.Join(cfgDir, "plugins", "looker-plugin", "skills", "lookml"),
+		filepath.Join(agDir, "builtin", "skills", "mcp-app-development"),
 		filepath.Join(projDir, ".agents", "rules"),
 		filepath.Join(projDir, ".agents", "skills", "ergo-flow"),
 	} {
@@ -38,6 +39,7 @@ func TestAntigravityPrimitivesDiscoveryAndRedaction(t *testing.T) {
 	write(filepath.Join(projDir, ".agents", "skills", "ergo-flow", "SKILL.md"), "---\nname: ergo-flow\ndescription: Ergo workspace helper\n---\nSteps.\n")
 	write(filepath.Join(cfgDir, "plugins", "looker-plugin", "plugin.json"), `{"id":"official/looker","name":"looker","version":"1.2.0","description":"Looker MCP bundle"}`)
 	write(filepath.Join(cfgDir, "plugins", "looker-plugin", "skills", "lookml", "SKILL.md"), "---\nname: lookml\ndescription: Validate LookML\n---\nBody.\n")
+	write(filepath.Join(agDir, "builtin", "skills", "mcp-app-development", "SKILL.md"), "---\nname: mcp-app-development\ndescription: Build MCP Apps\n---\nBody.\n")
 	write(filepath.Join(cfgDir, "mcp_config.json"), `{"mcpServers":{"bigquery":{"command":"/usr/local/bin/bq-mcp","args":["--key","super-secret-api-key"],"env":{"API_TOKEN":"never-copy-me"}}}}`)
 
 	st, err := store.Open(filepath.Join(root, ".sessionkit", "skit.sqlite"))
@@ -74,11 +76,22 @@ func TestAntigravityPrimitivesDiscoveryAndRedaction(t *testing.T) {
 		"instructions:" + filepath.Join(projDir, ".agents", "rules", "safety.md"),
 		"skill:ergo-flow",
 		"skill:lookml",
+		"skill:mcp-app-development",
 		"plugin:looker",
 		"connector:bigquery",
 	} {
-		if _, ok := have[want]; !ok {
+		it, ok := have[want]
+		if !ok {
 			t.Fatalf("missing discovered primitive %q in %+v", want, have)
 		}
+		if len(it.Harnesses) == 0 || it.Harnesses[0] != "antigravity" {
+			t.Fatalf("expected antigravity harness on %q, got %+v", want, it.Harnesses)
+		}
+	}
+	if !have["skill:mcp-app-development"].BuiltIn {
+		t.Fatalf("expected builtin skill to mark BuiltIn=true: %+v", have["skill:mcp-app-development"])
+	}
+	if have["skill:ergo-flow"].BuiltIn {
+		t.Fatalf("expected workspace skill BuiltIn=false")
 	}
 }

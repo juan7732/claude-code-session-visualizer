@@ -70,6 +70,7 @@ func (s *Store) ReplacePrimitives(session string, uses []UseRow, offered []Offer
 // SessionUse is a use row with the session it belongs to.
 type SessionUse struct {
 	Session string
+	Harness string
 	Title   string
 	Project string // the slug Claude Code files the session under
 	Cwd     string // the directory the session started in
@@ -78,7 +79,7 @@ type SessionUse struct {
 
 // Uses lists every use, oldest first. kind and name narrow it when not empty.
 func (s *Store) Uses(kind, name string) ([]SessionUse, error) {
-	q := `SELECT u.session, s.title, s.project, coalesce(json_extract(s.summary, '$.cwd'), ''), u.kind, u.name, u.day, u.calls, u.errors,
+	q := `SELECT u.session, coalesce(nullif(s.harness, ''), 'claude'), s.title, s.project, coalesce(json_extract(s.summary, '$.cwd'), ''), u.kind, u.name, u.day, u.calls, u.errors,
 		u.by_user, u.seconds, u.tokens, u.first_at, u.last_at, u.turn, u.path
 		FROM uses u JOIN sessions s ON s.id = u.session`
 	var args []any
@@ -99,7 +100,7 @@ func (s *Store) Uses(kind, name string) ([]SessionUse, error) {
 	for rows.Next() {
 		var u SessionUse
 		var first, last sql.NullString
-		if err := rows.Scan(&u.Session, &u.Title, &u.Project, &u.Cwd, &u.Kind, &u.Name, &u.Day, &u.Calls, &u.Errors, &u.ByUser,
+		if err := rows.Scan(&u.Session, &u.Harness, &u.Title, &u.Project, &u.Cwd, &u.Kind, &u.Name, &u.Day, &u.Calls, &u.Errors, &u.ByUser,
 			&u.Seconds, &u.Tokens, &first, &last, &u.Turn, &u.Path); err != nil {
 			return nil, err
 		}
@@ -111,10 +112,11 @@ func (s *Store) Uses(kind, name string) ([]SessionUse, error) {
 
 // OfferCount is how many sessions had a primitive on offer.
 type OfferCount struct {
-	Kind     string
-	Name     string
-	Sessions int
-	BuiltIn  bool
+	Kind      string
+	Name      string
+	Sessions  int
+	BuiltIn   bool
+	Harnesses []string
 	// LastAt is the latest activity of a session that had it on offer.
 	LastAt time.Time
 }
@@ -122,7 +124,7 @@ type OfferCount struct {
 // Offers adds up what sessions had on offer. With since, only sessions active
 // at or after it count.
 func (s *Store) Offers(since time.Time) ([]OfferCount, error) {
-	q := `SELECT o.kind, o.name, count(*), max(o.builtin), max(s.last_at) FROM offered o JOIN sessions s ON s.id = o.session`
+	q := `SELECT o.kind, o.name, count(*), max(o.builtin), max(s.last_at), group_concat(DISTINCT coalesce(nullif(s.harness, ''), 'claude')) FROM offered o JOIN sessions s ON s.id = o.session`
 	var args []any
 	if !since.IsZero() {
 		q += ` WHERE s.last_at >= ?`
@@ -137,14 +139,33 @@ func (s *Store) Offers(since time.Time) ([]OfferCount, error) {
 	for rows.Next() {
 		var o OfferCount
 		var builtin int
-		var last sql.NullString
-		if err := rows.Scan(&o.Kind, &o.Name, &o.Sessions, &builtin, &last); err != nil {
+		var last, harnesses sql.NullString
+		if err := rows.Scan(&o.Kind, &o.Name, &o.Sessions, &builtin, &last, &harnesses); err != nil {
 			return nil, err
 		}
 		o.BuiltIn, o.LastAt = builtin != 0, parseTime(last)
+		if harnesses.Valid && harnesses.String != "" {
+			for _, h := range splitCSV(harnesses.String) {
+				if h != "" {
+					o.Harnesses = append(o.Harnesses, h)
+				}
+			}
+		}
 		out = append(out, o)
 	}
 	return out, rows.Err()
+}
+
+func splitCSV(s string) []string {
+	var out []string
+	start := 0
+	for i := 0; i <= len(s); i++ {
+		if i == len(s) || s[i] == ',' {
+			out = append(out, s[start:i])
+			start = i + 1
+		}
+	}
+	return out
 }
 
 // StartDirs lists the directories sessions started in, as the summaries

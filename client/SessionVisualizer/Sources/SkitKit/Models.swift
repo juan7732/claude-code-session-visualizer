@@ -538,6 +538,7 @@ public struct Overview: Codable, Sendable, Equatable {
     public var totals: Totals
     @EmptyWhenNull public var projects: [Project]
     @EmptyWhenNull public var days: [Day]
+    @EmptyWhenNull public var hours: [WeekdayHour]
     @EmptyWhenNull public var tools: [ToolCount]
     @EmptyWhenNull public var models: [NameCount]
     public var cacheHitRatio: Double
@@ -546,8 +547,24 @@ public struct Overview: Codable, Sendable, Equatable {
     /// Sessions summarised before the index kept activity and since gone from disk: in the totals, on no day.
     public var withoutActivity: Int
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sessions = try c.decode(Int.self, forKey: .sessions)
+        timezone = try c.decode(String.self, forKey: .timezone)
+        totals = try c.decode(Totals.self, forKey: .totals)
+        _projects = try c.decode(EmptyWhenNull<Project>.self, forKey: .projects)
+        _days = try c.decode(EmptyWhenNull<Day>.self, forKey: .days)
+        _hours = try c.decodeIfPresent(EmptyWhenNull<WeekdayHour>.self, forKey: .hours) ?? EmptyWhenNull(wrappedValue: [])
+        _tools = try c.decode(EmptyWhenNull<ToolCount>.self, forKey: .tools)
+        _models = try c.decode(EmptyWhenNull<NameCount>.self, forKey: .models)
+        cacheHitRatio = try c.decode(Double.self, forKey: .cacheHitRatio)
+        cacheRead = try c.decode(Int.self, forKey: .cacheRead)
+        time = try c.decode(TimeTotals.self, forKey: .time)
+        withoutActivity = try c.decodeIfPresent(Int.self, forKey: .withoutActivity) ?? 0
+    }
+
     enum CodingKeys: String, CodingKey {
-        case sessions, timezone, totals, projects, days, tools, models, time
+        case sessions, timezone, totals, projects, days, hours, tools, models, time
         case cacheHitRatio = "cache_hit_ratio"
         case cacheRead = "cache_read_tokens"
         case withoutActivity = "sessions_without_activity"
@@ -617,22 +634,83 @@ public struct Overview: Codable, Sendable, Equatable {
         }
     }
 
-    /// One day, as "2026-11-07", with the sessions that did something on it.
+    /// One day, as "2026-11-07", with the sessions that did something on it and active in-turn time.
     public struct Day: Codable, Sendable, Equatable, Identifiable {
         public var day: String
         public var actions: Int
         public var toolCalls: Int
         public var toolErrors: Int
         public var outputTokens: Int
+        public var seconds: Double
+        public var model: Double
+        public var tools: Double
+        public var subagents: Double
+        public var waiting: Double
         @EmptyWhenNull public var sessions: [String]
 
         public var id: String { day }
 
+        public init(
+            day: String, actions: Int = 0, toolCalls: Int = 0, toolErrors: Int = 0, outputTokens: Int = 0,
+            seconds: Double = 0, model: Double = 0, tools: Double = 0, subagents: Double = 0, waiting: Double = 0,
+            sessions: [String] = []
+        ) {
+            self.day = day
+            self.actions = actions
+            self.toolCalls = toolCalls
+            self.toolErrors = toolErrors
+            self.outputTokens = outputTokens
+            self.seconds = seconds
+            self.model = model
+            self.tools = tools
+            self.subagents = subagents
+            self.waiting = waiting
+            self.sessions = sessions
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            day = try c.decode(String.self, forKey: .day)
+            actions = try c.decodeIfPresent(Int.self, forKey: .actions) ?? 0
+            toolCalls = try c.decodeIfPresent(Int.self, forKey: .toolCalls) ?? 0
+            toolErrors = try c.decodeIfPresent(Int.self, forKey: .toolErrors) ?? 0
+            outputTokens = try c.decodeIfPresent(Int.self, forKey: .outputTokens) ?? 0
+            seconds = try c.decodeIfPresent(Double.self, forKey: .seconds) ?? 0
+            model = try c.decodeIfPresent(Double.self, forKey: .model) ?? 0
+            tools = try c.decodeIfPresent(Double.self, forKey: .tools) ?? 0
+            subagents = try c.decodeIfPresent(Double.self, forKey: .subagents) ?? 0
+            waiting = try c.decodeIfPresent(Double.self, forKey: .waiting) ?? 0
+            _sessions = try c.decodeIfPresent(EmptyWhenNull<String>.self, forKey: .sessions) ?? EmptyWhenNull(wrappedValue: [])
+        }
+
         enum CodingKeys: String, CodingKey {
-            case day, actions, sessions
+            case day, actions, sessions, seconds
             case toolCalls = "tool_calls"
             case toolErrors = "tool_errors"
             case outputTokens = "output_tokens"
+            case model = "model_seconds"
+            case tools = "tools_seconds"
+            case subagents = "subagents_seconds"
+            case waiting = "waiting_seconds"
+        }
+    }
+
+    /// One active cell in the 7x24 weekday-by-hour rhythm grid (`0 = Sunday .. 6 = Saturday`, `0 .. 23`).
+    public struct WeekdayHour: Codable, Sendable, Equatable, Identifiable {
+        public var weekday: Int
+        public var hour: Int
+        public var actions: Int
+        public var seconds: Double
+        public var sessions: Int
+
+        public var id: String { "\(weekday)-\(hour)" }
+
+        public init(weekday: Int, hour: Int, actions: Int = 0, seconds: Double = 0, sessions: Int = 0) {
+            self.weekday = weekday
+            self.hour = hour
+            self.actions = actions
+            self.seconds = seconds
+            self.sessions = sessions
         }
     }
 }
@@ -657,108 +735,6 @@ public struct TimeTotals: Codable, Sendable, Equatable {
         case tools = "tools_seconds"
         case subagents = "subagents_seconds"
         case waiting = "waiting_seconds"
-    }
-}
-
-/// How Claude Code is set up on this Mac: `GET /v0/claude` (`skit claude`).
-/// Read-only and whitelisted: the engine never copies the account, tokens or
-/// ids; `identity` says only whether each is set.
-public struct ClaudeSnapshot: Codable, Sendable, Equatable {
-    public var claudeDir: String
-    @EmptyWhenNull public var layers: [Layer]
-    @EmptyWhenNull public var effective: [Setting]
-    @EmptyWhenNull public var experiments: [Experiment]
-    @EmptyWhenNull public var flags: [Flag]
-    public var flagsCachedAt: Date?
-    @EmptyWhenNull public var projects: [Project]
-    @EmptyWhenNull public var connectors: [String]
-    @EmptyWhenNull public var memory: [File]
-    @EmptyWhenNull public var skills: [Skill]
-    public var state: [String: JSONValue]?
-    public var identity: [String: String]?
-
-    enum CodingKeys: String, CodingKey {
-        case layers, effective, experiments, flags, projects, connectors, memory, skills, state, identity
-        case claudeDir = "claude_dir"
-        case flagsCachedAt = "flags_cached_at"
-    }
-
-    /// One settings file, lowest precedence first in the list.
-    public struct Layer: Codable, Sendable, Equatable {
-        public var name: String
-        public var path: String
-        public var exists: Bool
-        public var modified: Date?
-        public var settings: [String: JSONValue]?
-    }
-
-    /// A setting as it is in effect: the layer that wins, and the ones it overrides.
-    public struct Setting: Codable, Sendable, Equatable {
-        public var key: String
-        public var value: JSONValue
-        public var from: String
-        @EmptyWhenNull public var also: [String]
-    }
-
-    /// An experiment this install is assigned to. Variation 0 is the control group.
-    public struct Experiment: Codable, Sendable, Equatable {
-        public var flag: String
-        public var experimentId: String
-        public var variationId: Int
-        public var value: JSONValue
-
-        enum CodingKeys: String, CodingKey {
-            case flag, value
-            case experimentId = "experiment_id"
-            case variationId = "variation_id"
-        }
-    }
-
-    public struct Flag: Codable, Sendable, Equatable {
-        public var key: String
-        public var value: JSONValue
-        public var inExperiment: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case key, value
-            case inExperiment = "in_experiment"
-        }
-    }
-
-    public struct Project: Codable, Sendable, Equatable {
-        public var path: String
-        public var allowedTools: Int
-        @EmptyWhenNull public var mcpServers: [String]
-        public var trusted: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case path, trusted
-            case allowedTools = "allowed_tools"
-            case mcpServers = "mcp_servers"
-        }
-    }
-
-    /// A memory file, listed and never read out. `kind` is "instructions" (a CLAUDE.md a person
-    /// wrote) or "memory" (a note Claude Code keeps for itself); `project` is the directory or the slug it is for.
-    public struct File: Codable, Sendable, Equatable {
-        public var path: String
-        public var bytes: Int
-        public var lines: Int
-        public var modified: Date
-        public var kind: String?
-        public var project: String?
-    }
-
-    public struct Skill: Codable, Sendable, Equatable {
-        public var name: String
-        public var path: String?
-        public var uses: Int?
-        public var onDisk: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case name, path, uses
-            case onDisk = "on_disk"
-        }
     }
 }
 

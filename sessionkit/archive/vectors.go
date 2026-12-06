@@ -17,15 +17,12 @@ type Embedder interface {
 	Documents(ctx context.Context, texts []string) ([][]float32, error)
 }
 
-// EmbedKinds are the segment kinds that get vectors: what a person or the
-// model wrote in sentences.
-//
-// DECISION: tool calls, tool results and injected context are left to keyword
-// search for now. They are JSON, command output and repeated boilerplate, they
-// are two thirds of all segments, and what people look for in them (a path, an
-// id, an error string) is what FTS already finds. The eval decides whether to
-// widen this; a kind added here is picked up by the next Embed.
-var EmbedKinds = []string{"prompt", "assistant", "thinking", "summary"}
+// EmbedKinds are the segment kinds inspected for vectors: what a person or the
+// model wrote in sentences, plus prose-shaped tool outputs (markdown docs read
+// from disk, CLI --help text, and web summaries; see embed.ProseToolChunks).
+// Non-prose tool results (JSON, code, diffs, stack traces, build logs) are
+// marked chunked with zero chunks so they stay in keyword search only (#4).
+var EmbedKinds = []string{"prompt", "assistant", "thinking", "summary", "tool_result"}
 
 // EmbedResult says what Embed did.
 type EmbedResult struct {
@@ -83,7 +80,13 @@ func (a *Archive) chunk(ctx context.Context, session string) (int, error) {
 		var chunks []store.Chunk
 		for i, g := range segs {
 			ids[i] = g.ID
-			for ord, p := range embed.Chunks(g.Text, embed.MaxChunkRunes) {
+			var pieces []embed.Piece
+			if g.Kind == "tool_result" {
+				pieces = embed.ProseToolChunks(g.Tool, g.Text, embed.MaxChunkRunes)
+			} else {
+				pieces = embed.Chunks(g.Text, embed.MaxChunkRunes)
+			}
+			for ord, p := range pieces {
 				chunks = append(chunks, store.Chunk{Segment: g.ID, Ord: ord, Start: p.Start, Len: p.Len, Hash: store.ChunkHash(g.Text[p.Start : p.Start+p.Len])})
 			}
 		}

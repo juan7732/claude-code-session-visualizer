@@ -9,6 +9,8 @@ nonisolated enum MarkdownBlock: Hashable, Sendable {
     case list([String], ordered: Bool)
     /// Fenced code, kept as written, in a monospaced face.
     case code(String)
+    /// Fenced `mermaid` diagram block (`flowchart`, `sequenceDiagram`, `stateDiagram`, …).
+    case mermaid(String)
     /// A table: its rows of cells, the first row being the header.
     case table([[String]])
 
@@ -18,6 +20,8 @@ nonisolated enum MarkdownBlock: Hashable, Sendable {
         var items: [String] = []
         var ordered = false
         var code: [String]?
+        var codeFenceTicks = 0
+        var codeIsMermaid = false
 
         func flushParagraph() {
             if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: "\n"))) }
@@ -34,9 +38,13 @@ nonisolated enum MarkdownBlock: Hashable, Sendable {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             defer { if !trimmed.hasPrefix("|") || code != nil { tableOpen = false } }
             if var open = code {
-                if trimmed.hasPrefix("```") {
-                    blocks.append(.code(open.joined(separator: "\n")))
+                let ticks = trimmed.prefix { $0 == "`" }.count
+                if ticks >= codeFenceTicks, trimmed.dropFirst(ticks).trimmingCharacters(in: .whitespaces).isEmpty {
+                    let joined = open.joined(separator: "\n")
+                    blocks.append(codeIsMermaid ? .mermaid(joined) : .code(joined))
                     code = nil
+                    codeFenceTicks = 0
+                    codeIsMermaid = false
                 } else {
                     open.append(line)
                     code = open
@@ -45,7 +53,11 @@ nonisolated enum MarkdownBlock: Hashable, Sendable {
             }
             if trimmed.hasPrefix("```") {
                 flushParagraph(); flushList()
+                let ticks = trimmed.prefix { $0 == "`" }.count
+                let info = trimmed.dropFirst(ticks).trimmingCharacters(in: .whitespaces).lowercased()
                 code = []
+                codeFenceTicks = ticks
+                codeIsMermaid = info == "mermaid" || info.hasPrefix("mermaid ")
             } else if trimmed.isEmpty {
                 flushParagraph(); flushList()
             } else if trimmed.hasPrefix("#"), let space = trimmed.firstIndex(of: " "), trimmed[..<space].allSatisfy({ $0 == "#" }) {
@@ -78,7 +90,10 @@ nonisolated enum MarkdownBlock: Hashable, Sendable {
                 paragraph.append(trimmed)
             }
         }
-        if let open = code { blocks.append(.code(open.joined(separator: "\n"))) }
+        if let open = code {
+            let joined = open.joined(separator: "\n")
+            blocks.append(codeIsMermaid ? .mermaid(joined) : .code(joined))
+        }
         flushParagraph(); flushList()
         return blocks
     }
@@ -268,6 +283,8 @@ struct MarkdownText: View {
                             .padding(.horizontal, 10).padding(.vertical, 8)
                     }
                     .background(palette.panel2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                case .mermaid(let text):
+                    MermaidDiagramView(source: text)
                 }
             }
         }

@@ -12,7 +12,7 @@ which beats keyword search on every measure of the eval, and measures itself on 
 ## What happens
 
 ```
-segments (prompt, assistant, thinking, summary)
+segments (prompt, assistant, thinking, summary, prose tool_result)
    │  archive.Chunk: pieces of at most 1,500 characters, cut at a paragraph, a line, a sentence
    ▼
 chunks (segment, position, byte range, hash of the text)
@@ -23,11 +23,14 @@ vectors (hash → 768 × float16, unit length)          meta.vector_source says 
 query ──embed.Query──▶ vector ──cosine against every stored vector──▶ best piece per segment ──▶ hits
 ```
 
-- **What gets a vector.** Prompts, replies, thinking and compaction summaries: what a person or the model wrote in
-  sentences. Tool calls, tool results and injected context are left to keyword search. They are two thirds of all
-  segments, they are JSON and command output, and what people look for in them (a path, an id, an error string) is what
-  FTS5 already finds. A piece with fewer than sixteen letters ("ok", "continue") gets none: its vector sits close to
-  every short query. Both choices are for the eval to confirm or overturn.
+- **What gets a vector.** Prompts, replies, thinking, compaction summaries, and prose-shaped tool outputs (`Read` /
+  `read_file` Markdown documentation, `WebFetch` / `WebSearch` summaries, and CLI `--help` / usage outputs). JSON blobs,
+  source code, diffs, stack traces, directory/grep listings, and build logs are marked chunked with zero pieces so they
+  stay in keyword search only. In meaning ranking, `tool_result` pieces carry a small rank discount (`0.035`) and a
+  slightly tighter cosine floor (`0.745`) so a later session that merely reads a repository document does not displace
+  the earlier conversation turn that wrote or decided it, while prose tool outputs still surface when no conversation
+  turn says the same thing (#4). A piece with fewer than sixteen letters ("ok", "continue") gets none: its vector sits
+  close to every short query.
 - **Pieces, not segments.** The model reads 2,048 tokens. A reply can be longer, and a long reply often changes subject.
   Each piece has its own vector, a hit is the segment's closest piece, and the snippet is that piece, so a subject in
   the last paragraph of a long answer is found and shown.
@@ -302,10 +305,21 @@ What the eval shows that is still open:
 - The user's name for a thing is often not the transcript's ("my jev assignment" is "the SLT" in the turn that holds the
   grade).
 
+**Prose tool-output vectors** (2026-12-06, issue #4). Widening `EmbedKinds` to prose-shaped `tool_result` pieces first
+cut 14,543 tool-output chunks (17,988 distinct vectors across the live archive). Ranked on equal footing with
+conversation prose, later sessions that `Read` documentation or ran shell commands displaced original conversation turns
+on three queries (`meaning` R@1 0.38 → 0.35, MRR 0.43 → 0.40; `hybrid` R@1 0.42 → 0.38, MRR 0.47 → 0.44), though the
+gate still held `"nothing"` at 1 of 19. Restricting shell `tool_result` chunks (`Bash`, `run_command`) to CLI `--help` /
+usage descriptions (pruning 5,732 shell chunks down to 8,593 prose tool-output chunks, 12,256 distinct vectors total)
+and applying a `0.035` rank discount (`0.745` default floor) to `tool_result` pieces restored full conversation recall
+(`meaning` R@1 0.38, R@5 0.46, R@10 0.54, MRR 0.43, `"nothing"` 1 of 19; `hybrid` R@1 0.42, R@5 0.50, R@10 0.58, MRR
+0.47) while making `--help` text, read documentation, and web summaries reachable by meaning (and directly via
+`--kind tool_result --mode meaning`).
+
 ## What is not built
 
-- **Vectors for tool calls.** Tool calls and results have none. First step: embed tool output that reads as prose. Then,
-  issue #4: a small local model writes what a call did, and that summary is embedded with the call.
+- **Synthesised summaries for non-prose tool calls.** Prose tool outputs now get vectors (#4); arbitrary JSON/code tool
+  calls still rely on keyword search unless a small local model summarises what a call did.
 - **A near miss gets related hits**, and keyword and hybrid answer questions about absent subjects from tool output.
   Both need a model that reads the query and the passage together (`roadmap.md`, "Models on top of the archive").
 - **A hermetic end-to-end test of the real binary.** The pinned model is 310 MB, so `test/integration` cannot run

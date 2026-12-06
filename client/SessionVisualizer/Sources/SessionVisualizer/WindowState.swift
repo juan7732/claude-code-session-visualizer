@@ -91,15 +91,23 @@ final class TranscriptState {
     var summaryMode = ""
 }
 
-/// The lists of the Claude page.
+/// The lists of the Harnesses page for Claude Code.
 enum ClaudeTab: String, CaseIterable, Identifiable {
     case experiments, settings, flags, projects, memory, state
     var id: String { rawValue }
 }
 
+/// The lists of the Harnesses page for Antigravity (#23).
+enum AntigravityTab: String, CaseIterable, Identifiable {
+    case daemons, plugins, mcp, projects, instructions
+    var id: String { rawValue }
+}
+
 @Observable
 final class ClaudeState {
+    var harness = "claude" // "claude" or "antigravity"
     var tab = ClaudeTab.experiments
+    var agTab = AntigravityTab.daemons
     var filter = ""
 }
 
@@ -119,15 +127,33 @@ enum PrimitivesPeriod: Int, CaseIterable, Identifiable {
     var days: Int? { self == .all ? nil : rawValue }
 }
 
+/// Granularity of the usage bar chart on a primitive's detail card (#8).
+nonisolated enum PrimitivesBarGranularity: String, CaseIterable, Identifiable, Sendable {
+    case auto, daily, weekly
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .auto: "Auto"
+        case .daily: "Days"
+        case .weekly: "Weeks"
+        }
+    }
+}
+
 /// What the Primitives page of one window shows.
 @Observable
 final class PrimitivesState {
     /// The engine's kind: "skill", "agent", "command", "connector", "hook", "plugin", "instructions", "memory".
     var kind = "skill"
     var period = PrimitivesPeriod.all
+    var harness = HarnessFilter.all
     var filter = ""
     /// Only what is installed or on offer and was not used in the period.
     var unusedOnly = false
+    /// Fold out harness built-in skills and agents so user/workspace/plugin definitions stand out.
+    var hideBuiltIns = false
+    /// Usage chart bucketing (Auto switches to weekly beyond 120 days).
+    var barGranularity = PrimitivesBarGranularity.auto
     /// The item open on the right, by kind.
     var selected: [String: String] = [:]
     /// The column the list is in order of, and which way.
@@ -183,6 +209,18 @@ final class CompareState {
     var second: String?
 }
 
+/// Whether the Stats calendar and cadence charts shade by active time or actions (#24).
+nonisolated enum StatsMetric: String, CaseIterable, Identifiable, Sendable {
+    case time, actions
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .time: "Active time"
+        case .actions: "Actions"
+        }
+    }
+}
+
 /// What the Stats page of one window is narrowed to and sorted by.
 @Observable
 final class StatsState {
@@ -192,6 +230,10 @@ final class StatsState {
     var harness = HarnessFilter.all
     /// The day of the calendar whose numbers are shown ("2026-11-07").
     var day: String?
+    /// Metric used to shade the year calendar and weekly cadence grid.
+    var metric = StatsMetric.time
+    /// Number of calendar days shown in the daily active-time timeline (14, 30, or 90).
+    var rangeDays = 30
     var sort = StatsColumn.lastActive
     var ascending = false
 }

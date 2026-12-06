@@ -45,6 +45,8 @@ type Chunk struct {
 // SegmentText is a segment waiting to be cut into chunks.
 type SegmentText struct {
 	ID   int64
+	Kind string
+	Tool string
 	Text string
 }
 
@@ -74,7 +76,7 @@ func (s *Store) unchunkedSegments(session string, kinds []string, limit int) ([]
 		args = append(args, k)
 	}
 	args = append(args, limit)
-	rows, err := s.db.Query(`SELECT id, text FROM segments WHERE `+cond+` ORDER BY id LIMIT ?`, args...)
+	rows, err := s.db.Query(`SELECT id, kind, tool, text FROM segments WHERE `+cond+` ORDER BY id LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +84,7 @@ func (s *Store) unchunkedSegments(session string, kinds []string, limit int) ([]
 	var out []SegmentText
 	for rows.Next() {
 		var g SegmentText
-		if err := rows.Scan(&g.ID, &g.Text); err != nil {
+		if err := rows.Scan(&g.ID, &g.Kind, &g.Tool, &g.Text); err != nil {
 			return nil, err
 		}
 		out = append(out, g)

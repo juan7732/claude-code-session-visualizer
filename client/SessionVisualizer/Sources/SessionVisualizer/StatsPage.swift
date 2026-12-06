@@ -71,6 +71,8 @@ struct StatsPage: View {
         let priced = t.pricedSessions ?? 0
         HStack(spacing: 12) {
             Figure(value: "\(shown.sessions)", label: "sessions")
+            Figure(value: SessionModel.duration(shown.time.seconds), label: "active time")
+                .help("In-turn model, tool, and subagent work across these sessions (wall time: \(SessionModel.duration(shown.time.wall)))")
             Figure(value: "\(t.turns)", label: "turns")
             Figure(value: "\(t.actions)", label: "actions")
             Figure(value: "\(t.toolCalls)", label: "tool calls")
@@ -80,6 +82,11 @@ struct StatsPage: View {
                 .help(Self.costHelp(t, totalSessions: shown.sessions))
         }
         Card(title: "When the work happened") { YearCalendar(overview: shown, state: state) }.fixedSize(horizontal: false, vertical: true)
+        HStack(alignment: .top, spacing: 12) {
+            Card(title: "Day-by-day active time") { DailyTimeBoard(overview: shown, state: state) }
+            Card(title: "Weekly cadence · hour of day") { ActivityRhythmBoard(overview: shown, state: state) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
         HStack(alignment: .top, spacing: 12) {
             Card(title: "By project · actions") {
                 let most = all.projects.map(\.actions).max() ?? 1
@@ -232,6 +239,43 @@ nonisolated enum StatsContent {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
+
+    /// Contiguous calendar days ending at `endingAt` (oldest first), paired with each day's activity (or a zero entry for quiet days).
+    static func dailySeries(overview: Overview, endingAt today: Date = Date(), count: Int, calendar: Calendar) -> [(date: Date, day: Overview.Day)] {
+        guard count > 0 else { return [] }
+        let start = calendar.startOfDay(for: today)
+        let byKey = Dictionary(overview.days.map { ($0.day, $0) }, uniquingKeysWith: { a, _ in a })
+        return (0..<count).reversed().compactMap { back in
+            guard let date = calendar.date(byAdding: .day, value: -back, to: start) else { return nil }
+            let k = key(date, calendar: calendar)
+            return (date, byKey[k] ?? Overview.Day(day: k))
+        }
+    }
+
+    /// Human summary of the busiest weekday and local hour in `overview.hours`.
+    static func peakCadenceSummary(hours: [Overview.WeekdayHour], useTime: Bool) -> String? {
+        guard !hours.isEmpty else { return nil }
+        let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        var byWeekday = Array(repeating: 0.0, count: 7)
+        var byHour = Array(repeating: 0.0, count: 24)
+        for cell in hours where (0..<7).contains(cell.weekday) && (0..<24).contains(cell.hour) {
+            let weight = useTime && cell.seconds > 0 ? cell.seconds : Double(cell.actions)
+            byWeekday[cell.weekday] += weight
+            byHour[cell.hour] += weight
+        }
+        guard let bestDay = byWeekday.enumerated().max(by: { $0.element < $1.element }), bestDay.element > 0,
+              let bestHour = byHour.enumerated().max(by: { $0.element < $1.element }), bestHour.element > 0
+        else { return nil }
+        return "Peak: \(names[bestDay.offset]) · \(hourLabel(bestHour.offset))–\(hourLabel((bestHour.offset + 1) % 24))"
+    }
+
+    static func hourLabel(_ hour: Int) -> String {
+        let h = ((hour % 24) + 24) % 24
+        if h == 0 { return "12a" }
+        if h < 12 { return "\(h)a" }
+        if h == 12 { return "12p" }
+        return "\(h - 12)p"
+    }
 }
 
 /// One of the figures across the top.
@@ -343,8 +387,8 @@ private struct Sparkline: View {
     }
 }
 
-/// A year of days, a column a week: the darker the square, the more actions.
-/// A click on a day shows its numbers and the sessions that were at work.
+/// A year of days, a column a week: shaded by active in-turn time or action count.
+/// A click on a day shows its numbers, time split, and the sessions that were at work.
 private struct YearCalendar: View {
     @Environment(AppStore.self) private var store
     @Environment(\.palette) private var palette
@@ -352,17 +396,43 @@ private struct YearCalendar: View {
     var state: StatsState
 
     var body: some View {
-        // The days are the engine's, in its time zone: the grid is laid out in the same one.
         let calendar = StatsContent.calendar(in: overview.timezone)
         let weeks = StatsContent.weeks(endingAt: Date(), calendar: calendar)
         let days = Dictionary(overview.days.map { ($0.day, $0) }, uniquingKeysWith: { a, _ in a })
-        let most = max(1, overview.days.map(\.actions).max() ?? 1)
+        let hasTime = overview.days.contains { $0.seconds > 0 }
+        let useTime = state.metric == .time && hasTime
+        let mostTime = max(1.0, overview.days.map(\.seconds).max() ?? 1.0)
+        let mostActions = max(1, overview.days.map(\.actions).max() ?? 1)
         let today = StatsContent.key(Date(), calendar: calendar)
         let first = weeks.first?.first.map { StatsContent.key($0, calendar: calendar) } ?? ""
-        let active = overview.days.filter { $0.day >= first }.count
+        let activeDays = overview.days.filter { $0.day >= first }
+        let yearSeconds = activeDays.map(\.seconds).reduce(0, +)
         VStack(alignment: .leading, spacing: 8) {
-            Text("\(StatsPage.count(active, "active day")) in the last year · click a day")
+            HStack(spacing: 8) {
+                Text(
+                    "\(StatsPage.count(activeDays.count, "active day")) in the last year"
+                        + (yearSeconds > 0 ? " · \(SessionModel.duration(yearSeconds)) active" : "")
+                        + " · click a day"
+                )
                 .font(.system(size: 11.5)).foregroundStyle(palette.muted)
+                Spacer()
+                HStack(spacing: 3) {
+                    ForEach(StatsMetric.allCases) { m in
+                        Button {
+                            state.metric = m
+                        } label: {
+                            Text(m.title)
+                                .font(.system(size: 10.5, weight: state.metric == m ? .semibold : .regular))
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(state.metric == m ? palette.accentSoft : .clear, in: RoundedRectangle(cornerRadius: 5))
+                                .foregroundStyle(state.metric == m ? palette.accent : palette.muted)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(2)
+                .background(palette.panel2, in: RoundedRectangle(cornerRadius: 6))
+            }
             HStack(alignment: .top, spacing: 6) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(" ").font(.system(size: 9.5)).frame(height: 12)
@@ -377,7 +447,7 @@ private struct YearCalendar: View {
                             .font(.system(size: 9.5)).foregroundStyle(palette.muted).fixedSize().frame(width: 13, height: 12, alignment: .leading)
                         ForEach(week, id: \.self) { date in
                             let key = StatsContent.key(date, calendar: calendar)
-                            cell(date, key: key, day: days[key], most: most, future: key > today)
+                            cell(date, key: key, day: days[key], useTime: useTime, mostTime: mostTime, mostActions: mostActions, future: key > today)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -391,10 +461,17 @@ private struct YearCalendar: View {
         }
     }
 
-    private func cell(_ date: Date, key: String, day: Overview.Day?, most: Int, future: Bool) -> some View {
-        let fill: Color = day.map { palette.accent.opacity(0.22 + 0.78 * Double($0.actions) / Double(most)) } ?? palette.panel2.opacity(future ? 0.3 : 1)
+    private func cell(_ date: Date, key: String, day: Overview.Day?, useTime: Bool, mostTime: Double, mostActions: Int, future: Bool) -> some View {
+        let ratio: Double? = day.flatMap { d in
+            let v = useTime ? d.seconds / mostTime : Double(d.actions) / Double(mostActions)
+            return (d.actions > 0 || d.seconds > 0) ? min(1, max(0, v)) : nil
+        }
+        let fill: Color = ratio.map { palette.accent.opacity(0.22 + 0.78 * $0) } ?? palette.panel2.opacity(future ? 0.3 : 1)
         let name = date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
-        let what: String = day.map { " · \($0.actions) actions · \(StatsPage.count($0.sessions.count, "session"))" } ?? (future ? "" : " · nothing")
+        let what: String = day.map { d in
+            let timeText = d.seconds > 0 ? " · \(SessionModel.duration(d.seconds)) active" : ""
+            return "\(timeText) · \(d.actions) actions · \(StatsPage.count(d.sessions.count, "session"))"
+        } ?? (future ? "" : " · quiet day")
         return RoundedRectangle(cornerRadius: 3)
             .fill(fill)
             .overlay { if state.day == key { RoundedRectangle(cornerRadius: 3).strokeBorder(palette.ink, lineWidth: 1.5) } }
@@ -412,18 +489,243 @@ private struct YearCalendar: View {
     }
 
     private func detail(_ key: String, _ day: Overview.Day?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             Rectangle().fill(palette.line).frame(height: 1)
-            Text(key).font(.system(size: 12.5, weight: .semibold)).padding(.top, 4)
-            if let day {
+            HStack(spacing: 8) {
+                Text(key).font(.system(size: 12.5, weight: .semibold))
+                if let day, day.seconds > 0 {
+                    Text("\(SessionModel.duration(day.seconds)) active")
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(palette.accent)
+                }
+                Spacer()
+                Button("close") { state.day = nil }
+                    .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(palette.muted)
+            }
+            .padding(.top, 4)
+            if let day, day.actions > 0 || day.seconds > 0 {
+                if day.seconds > 0 {
+                    SplitBar(
+                        parts: [(day.model, palette.accent), (day.tools, palette.tool), (day.subagents, palette.warn), (day.waiting, palette.ctx)],
+                        length: 2000,
+                        height: 6
+                    )
+                    HStack(spacing: 12) {
+                        dayChip("model", day.model, palette.accent)
+                        dayChip("tools", day.tools, palette.tool)
+                        if day.subagents > 0 { dayChip("subagents", day.subagents, palette.warn) }
+                        if day.waiting > 0 { dayChip("hand-back wait", day.waiting, palette.ctx) }
+                    }
+                }
                 Text("\(day.actions) actions · \(day.toolCalls) tool calls · \(day.toolErrors) failed · \(Format.tokens(day.outputTokens)) output tokens · \(StatsPage.count(day.sessions.count, "session"))")
                     .font(.system(size: 12.5)).foregroundStyle(palette.ink2)
                 Text(day.sessions.map { id in store.session(id)?.title ?? Format.shortID(id) }.joined(separator: " · "))
                     .font(.system(size: 12)).foregroundStyle(palette.muted).lineLimit(2)
             } else {
-                Text("Nothing that day.").font(.system(size: 12.5)).foregroundStyle(palette.muted)
+                Text("Quiet day — no active sessions.").font(.system(size: 12.5)).foregroundStyle(palette.muted)
             }
         }
+    }
+
+    private func dayChip(_ label: String, _ seconds: Double, _ color: Color) -> some View {
+        HStack(spacing: 5) {
+            RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 7, height: 7)
+            Text("\(label) \(SessionModel.duration(seconds))")
+                .font(.system(size: 11, design: .monospaced)).foregroundStyle(palette.ink2)
+        }
+    }
+}
+
+/// Day-by-day stacked active-time timeline across recent calendar days (including quiet days so gaps stand out).
+private struct DailyTimeBoard: View {
+    @Environment(\.palette) private var palette
+    var overview: Overview
+    var state: StatsState
+
+    var body: some View {
+        let calendar = StatsContent.calendar(in: overview.timezone)
+        // Anchor the timeline at today, or at the latest active day when all sessions are older than the window.
+        let latestDayDate: Date = {
+            if let lastKey = overview.days.last?.day {
+                let parts = lastKey.split(separator: "-").compactMap { Int($0) }
+                if parts.count == 3,
+                   let d = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+                {
+                    let nowStart = calendar.startOfDay(for: Date())
+                    if let cutoff = calendar.date(byAdding: .day, value: -(state.rangeDays - 1), to: nowStart), d < cutoff {
+                        return d
+                    }
+                }
+            }
+            return Date()
+        }()
+        let series = StatsContent.dailySeries(overview: overview, endingAt: latestDayDate, count: state.rangeDays, calendar: calendar)
+        let peak = max(1.0, series.map(\.day.seconds).max() ?? 1.0)
+        let total = series.map(\.day.seconds).reduce(0, +)
+        let activeCount = series.filter { $0.day.seconds > 0 || $0.day.actions > 0 }.count
+        let avgActive = activeCount > 0 ? total / Double(activeCount) : 0
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("\(StatsPage.count(activeCount, "active day")) of \(series.count)" + (avgActive > 0 ? " · avg \(SessionModel.duration(avgActive))/active day" : ""))
+                    .font(.system(size: 11.5)).foregroundStyle(palette.muted)
+                Spacer()
+                HStack(spacing: 2) {
+                    ForEach([14, 30, 90], id: \.self) { span in
+                        Button {
+                            state.rangeDays = span
+                        } label: {
+                            Text("\(span)d")
+                                .font(.system(size: 10.5, weight: state.rangeDays == span ? .semibold : .regular, design: .monospaced))
+                                .padding(.horizontal, 6).padding(.vertical, 2.5)
+                                .background(state.rangeDays == span ? palette.accentSoft : .clear, in: RoundedRectangle(cornerRadius: 4))
+                                .foregroundStyle(state.rangeDays == span ? palette.accent : palette.muted)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(2)
+                .background(palette.panel2, in: RoundedRectangle(cornerRadius: 6))
+            }
+
+            if overview.days.isEmpty {
+                Text("No daily activity recorded yet.").font(.system(size: 12)).foregroundStyle(palette.muted)
+            } else {
+                HStack(alignment: .bottom, spacing: series.count > 45 ? 2 : 4) {
+                    ForEach(series, id: \.day.day) { entry in
+                        let d = entry.day
+                        let selected = state.day == d.day
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            if d.seconds > 0 {
+                                let barHeight = max(4, CGFloat(d.seconds / peak) * 108)
+                                let totalParts = max(0.001, d.model + d.tools + d.subagents + d.waiting)
+                                VStack(spacing: 0) {
+                                    if d.subagents > 0 {
+                                        Rectangle().fill(palette.warn).frame(height: barHeight * CGFloat(d.subagents / totalParts))
+                                    }
+                                    if d.tools > 0 {
+                                        Rectangle().fill(palette.tool).frame(height: barHeight * CGFloat(d.tools / totalParts))
+                                    }
+                                    Rectangle().fill(palette.accent).frame(height: max(1, barHeight * CGFloat((d.model + d.waiting) / totalParts)))
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 2.5))
+                                .overlay {
+                                    if selected {
+                                        RoundedRectangle(cornerRadius: 2.5).strokeBorder(palette.ink, lineWidth: 1.2)
+                                    }
+                                }
+                            } else {
+                                RoundedRectangle(cornerRadius: 1.5)
+                                    .fill(selected ? palette.ink : palette.panel2)
+                                    .frame(height: 3)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 112, maxHeight: 112, alignment: .bottom)
+                        .contentShape(Rectangle())
+                        .onTapGesture { state.day = selected ? nil : d.day }
+                        .help(barTooltip(entry.date, day: d))
+                    }
+                }
+                HStack {
+                    if let first = series.first?.date {
+                        Text(first.formatted(.dateTime.month(.abbreviated).day())).font(.system(size: 10, design: .monospaced)).foregroundStyle(palette.muted)
+                    }
+                    Spacer()
+                    HStack(spacing: 10) {
+                        legendDot("model", palette.accent)
+                        legendDot("tools", palette.tool)
+                        legendDot("subagents", palette.warn)
+                        legendDot("quiet", palette.panel2)
+                    }
+                    Spacer()
+                    if let last = series.last?.date {
+                        Text(last.formatted(.dateTime.month(.abbreviated).day())).font(.system(size: 10, design: .monospaced)).foregroundStyle(palette.muted)
+                    }
+                }
+            }
+        }
+    }
+
+    private func barTooltip(_ date: Date, day: Overview.Day) -> String {
+        let label = date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        guard day.seconds > 0 || day.actions > 0 else { return "\(label) · quiet day (0s active)" }
+        return "\(label) · \(SessionModel.duration(day.seconds)) active (model \(SessionModel.duration(day.model)), tools \(SessionModel.duration(day.tools))) · \(day.actions) actions · \(StatsPage.count(day.sessions.count, "session"))"
+    }
+
+    private func legendDot(_ label: String, _ color: Color) -> some View {
+        HStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 1.5).fill(color).frame(width: 7, height: 7)
+            Text(label).font(.system(size: 10)).foregroundStyle(palette.muted)
+        }
+    }
+}
+
+/// 7x24 weekday-by-hour activity heatmap in `overview.timezone`, mapping when you are active and when you are offline.
+private struct ActivityRhythmBoard: View {
+    @Environment(\.palette) private var palette
+    var overview: Overview
+    var state: StatsState
+
+    private let dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+    var body: some View {
+        let cells = Dictionary(overview.hours.map { ("\($0.weekday)-\($0.hour)", $0) }, uniquingKeysWith: { a, _ in a })
+        let hasTime = overview.hours.contains { $0.seconds > 0 }
+        let useTime = state.metric == .time && hasTime
+        let mostTime = max(1.0, overview.hours.map(\.seconds).max() ?? 1.0)
+        let mostActions = max(1, overview.hours.map(\.actions).max() ?? 1)
+        let peakSummary = StatsContent.peakCadenceSummary(hours: overview.hours, useTime: useTime)
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(peakSummary ?? "Local hours (\(overview.timezone))")
+                    .font(.system(size: 11.5)).foregroundStyle(palette.muted)
+                Spacer()
+                Text(overview.timezone)
+                    .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(palette.muted)
+            }
+
+            VStack(spacing: 3) {
+                HStack(spacing: 2) {
+                    Text("").frame(width: 28)
+                    ForEach(0..<24, id: \.self) { hr in
+                        Text(hr % 6 == 0 ? StatsContent.hourLabel(hr) : "")
+                            .font(.system(size: 9, design: .monospaced))
+                            .foregroundStyle(palette.muted)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                ForEach(0..<7, id: \.self) { wd in
+                    HStack(spacing: 2) {
+                        Text(dayNames[wd])
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(palette.muted)
+                            .frame(width: 28, alignment: .leading)
+                        ForEach(0..<24, id: \.self) { hr in
+                            let cell = cells["\(wd)-\(hr)"]
+                            let ratio: Double? = cell.flatMap { c in
+                                let v = useTime ? c.seconds / mostTime : Double(c.actions) / Double(mostActions)
+                                return (c.actions > 0 || c.seconds > 0) ? min(1, max(0, v)) : nil
+                            }
+                            RoundedRectangle(cornerRadius: 2.5)
+                                .fill(ratio.map { palette.accent.opacity(0.20 + 0.80 * $0) } ?? palette.panel2)
+                                .frame(maxWidth: .infinity).frame(height: 13)
+                                .help(slotTooltip(weekday: wd, hour: hr, cell: cell))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func slotTooltip(weekday: Int, hour: Int, cell: Overview.WeekdayHour?) -> String {
+        let slot = "\(dayNames[weekday]) \(StatsContent.hourLabel(hour))–\(StatsContent.hourLabel((hour + 1) % 24))"
+        guard let cell, cell.actions > 0 || cell.seconds > 0 else { return "\(slot) · offline" }
+        let active = cell.seconds > 0 ? "\(SessionModel.duration(cell.seconds)) active · " : ""
+        return "\(slot) · \(active)\(cell.actions) actions · \(StatsPage.count(cell.sessions, "session"))"
     }
 }
 

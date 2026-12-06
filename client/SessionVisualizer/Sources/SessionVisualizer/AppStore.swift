@@ -116,9 +116,11 @@ final class AppStore {
     private(set) var compactionDetails: [String: [Int: Loadable<CompactionDetail>]] = [:]
     /// Where each opened session's time went (`skit time`), fetched when the Timeline shows it.
     private(set) var times: [String: Loadable<SessionTime>] = [:]
-    /// Claude Code's own configuration, read when the Claude page shows.
+    /// Claude Code's and Antigravity's configurations, read when the Harnesses page shows.
     private(set) var claude: Loadable<ClaudeSnapshot>?
     private(set) var claudeReadAt: Date?
+    private(set) var antigravity: Loadable<AntigravitySnapshot>?
+    private(set) var antigravityReadAt: Date?
     /// The sessions at work and what each is doing, asked again every few seconds while it is shown.
     private(set) var now: Loadable<NowReport>?
     /// How far back "at work" reaches, in minutes. Every window shares it.
@@ -716,6 +718,7 @@ final class AppStore {
             for key in primitives.keys { await loadPrimitives(days: key == 0 ? nil : key) }
         case .claude:
             await loadClaude()
+            await loadAntigravity()
         case .artifacts:
             await loadArtifactsGallery()
         case .sessions, .search, .now:
@@ -765,6 +768,16 @@ final class AppStore {
             claudeReadAt = Date()
         } catch {
             claude = .failed("\(error)")
+        }
+    }
+
+    func loadAntigravity() async {
+        if antigravity == nil { antigravity = .loading }
+        do {
+            antigravity = .loaded(try await client.antigravity())
+            antigravityReadAt = Date()
+        } catch {
+            antigravity = .failed("\(error)")
         }
     }
 

@@ -154,6 +154,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /v0/sessions/{id}/annotations", s.annotate)
 	mux.HandleFunc("GET /v0/annotations", s.annotations)
 	mux.HandleFunc("GET /v0/claude", s.claude)
+	mux.HandleFunc("GET /v0/antigravity", s.antigravityConfig)
 	mux.HandleFunc("GET /v0/primitives", s.primitives)
 	mux.HandleFunc("GET /v0/search", s.search)
 	mux.HandleFunc("POST /v0/archive", s.archive)

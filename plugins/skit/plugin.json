@@ -1,0 +1,26 @@
+{
+  "name": "skit",
+  "displayName": "SessionKit",
+  "version": "0.5.0",
+  "description": "Local-first archive, meaning search, live activity, chapters, and artifact explorer across Claude Code and Antigravity sessions.",
+  "author": {
+    "name": "SessionKit"
+  },
+  "logo": "assets/logo.svg",
+  "mcpServers": "./mcp_config.json",
+  "skills": "./skills",
+  "suggestedPrompts": [
+    {
+      "title": "Open SessionKit",
+      "prompt": "Open SessionKit so I can browse my recent Claude Code and Antigravity sessions and artifacts."
+    },
+    {
+      "title": "Search past sessions",
+      "prompt": "Search my archived sessions for where we worked on meaning search recall and summarize what we decided."
+    },
+    {
+      "title": "Inspect latest session",
+      "prompt": "Show me the summary, chapters, and touched files of my latest coding session."
+    }
+  ]
+}
