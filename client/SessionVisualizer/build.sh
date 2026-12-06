@@ -21,7 +21,7 @@ repo=$(cd "$here/../.." && pwd)
 out=${1:-$here/.build/app}
 app="$out/SessionVisualizer.app"
 identity=${SIGN_IDENTITY:--}
-version=${APP_VERSION:-0.5.0}
+version=${APP_VERSION:-0.6.0}
 commit=$(git -C "$repo" describe --tags --always --dirty 2>/dev/null || echo dev)
 build=$(git -C "$repo" rev-list --count HEAD 2>/dev/null || echo 1)
 
