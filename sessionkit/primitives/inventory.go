@@ -380,7 +380,10 @@ func (d *discovery) antigravityPluginsDir(pluginsDir string, enabled map[string]
 	}
 	var names []string
 	for _, e := range entries {
-		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		if st, serr := os.Stat(filepath.Join(pluginsDir, e.Name())); serr == nil && st.IsDir() {
 			names = append(names, e.Name())
 		}
 	}

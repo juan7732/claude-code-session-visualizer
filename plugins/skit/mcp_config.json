@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "skit": {
-      "command": "${PLUGIN_ROOT}/bin/run-skit-mcp.sh",
-      "args": []
+      "command": "/bin/sh",
+      "args": ["bin/run-skit-mcp.sh"]
     }
   }
 }

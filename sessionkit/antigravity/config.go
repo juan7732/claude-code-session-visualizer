@@ -190,10 +190,13 @@ func ReadConfig(appDataDir, configDir string, extraDirs []string) (*ConfigSnapsh
 		pluginsDir := filepath.Join(configDir, "plugins")
 		if entries, err := os.ReadDir(pluginsDir); err == nil {
 			for _, e := range entries {
-				if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+				if strings.HasPrefix(e.Name(), ".") {
 					continue
 				}
 				pDir := filepath.Join(pluginsDir, e.Name())
+				if st, serr := os.Stat(pDir); serr != nil || !st.IsDir() {
+					continue
+				}
 				manifestBytes, err := os.ReadFile(filepath.Join(pDir, "plugin.json"))
 				if err != nil {
 					continue
