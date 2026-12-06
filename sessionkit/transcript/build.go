@@ -22,6 +22,7 @@ func Build(recs []*Record) *Session {
 	s.Totals.Tools = map[string]int{}
 	s.Totals.Types = map[string]int{}
 	versions, entrypoints, seenCwd := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	seenSessionID := map[string]bool{}
 	calls := map[string]*ToolCall{}
 	actionsByReq := map[string]*Action{}
 	var leaf string
@@ -33,8 +34,19 @@ func Build(recs []*Record) *Session {
 		if r.UUID != "" {
 			s.byUUID[r.UUID] = r
 		}
-		if s.ID == "" && r.SessionID != "" {
-			s.ID = r.SessionID
+		if r.SessionID != "" && !seenSessionID[r.SessionID] {
+			seenSessionID[r.SessionID] = true
+			s.sessionIDsSeen = append(s.sessionIDsSeen, r.SessionID)
+		}
+		if s.explicitParentID == "" {
+			switch {
+			case r.ForkedFrom != nil && r.ForkedFrom.SessionID != "":
+				s.explicitParentID = r.ForkedFrom.SessionID
+			case r.ParentSessionID != "":
+				s.explicitParentID = r.ParentSessionID
+			case r.ResumedFromID != "":
+				s.explicitParentID = r.ResumedFromID
+			}
 		}
 		if !r.Timestamp.IsZero() {
 			if s.FirstAt.IsZero() || r.Timestamp.Before(s.FirstAt) {
@@ -133,6 +145,11 @@ func Build(recs []*Record) *Session {
 		if !c.Paired {
 			s.Totals.UnpairedToolUses++
 		}
+	}
+	if len(s.sessionIDsSeen) > 0 {
+		s.SetCanonicalID(s.sessionIDsSeen[len(s.sessionIDsSeen)-1])
+	} else if s.explicitParentID != "" {
+		s.ParentSessionID = s.explicitParentID
 	}
 	s.Versions = sortedKeys(versions)
 	s.Entrypoints = sortedKeys(entrypoints)

@@ -135,7 +135,7 @@ func LoadSession(l Located) (*transcript.Session, error) {
 		return nil, err
 	}
 	if l.File.ID != "" {
-		s.ID = l.File.ID
+		s.SetCanonicalID(l.File.ID)
 	}
 	if l.File.Harness != "" {
 		s.Harness = l.File.Harness

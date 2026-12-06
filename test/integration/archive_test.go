@@ -173,3 +173,63 @@ func TestArchive_NeverShrinks(t *testing.T) {
 	os.Remove(src)
 	h.Run("show", id).AssertOK(t)
 }
+
+func TestForget_PurgesArchiveIndexAndBlocksReingest(t *testing.T) {
+	t.Parallel()
+	h := harness.New(t)
+	id := h.SeedFixture("synthetic-basics", "-Users-me-work")
+	src := filepath.Join(h.ClaudeDir, "projects", "-Users-me-work", id+".jsonl")
+
+	h.Run("archive").AssertOK(t)
+	h.Run("annotate", id, "--pin", "--note", "session=quiet-blue-otter").AssertOK(t)
+
+	// Refuses non-interactive delete without --yes.
+	refused := h.Run("forget", id, "--json")
+	if refused.ExitCode == 0 {
+		t.Fatalf("expected forget without --yes to fail")
+	}
+
+	res := h.Run("forget", id, "--yes", "--json")
+	res.AssertOK(t)
+	var out struct {
+		ID                string `json:"id"`
+		RemovedFiles      int    `json:"removed_files"`
+		RemovedIndex      bool   `json:"removed_index"`
+		RemovedAnnotation bool   `json:"removed_annotation"`
+		Forgotten         bool   `json:"forgotten"`
+	}
+	if err := json.Unmarshal([]byte(res.Stdout), &out); err != nil || out.ID != id || !out.RemovedIndex || !out.RemovedAnnotation || !out.Forgotten {
+		t.Fatalf("forget --json: %v %+v\n%s", err, out, res.Stdout)
+	}
+	// Source transcript in ~/.claude is untouched.
+	if _, err := os.Stat(src); err != nil {
+		t.Fatalf("source transcript removed: %v", err)
+	}
+
+	// Gone from list, show, search, file, overview, and archive --verify is clean.
+	listRes := h.Run("list", "--json")
+	listRes.AssertOK(t)
+	if strings.Contains(listRes.Stdout, id) {
+		t.Fatalf("forgotten session still in list:\n%s", listRes.Stdout)
+	}
+	if h.Run("show", id).ExitCode == 0 {
+		t.Fatalf("show should fail on forgotten session")
+	}
+	searchRes := h.Run("search", "Bash", "--json")
+	searchRes.AssertOK(t)
+	if strings.Contains(searchRes.Stdout, id) {
+		t.Fatalf("forgotten session still in search:\n%s", searchRes.Stdout)
+	}
+	if h.Run("file", "/xxx/y.go").ExitCode == 0 {
+		t.Fatalf("file history should no longer list forgotten session")
+	}
+	h.Run("archive", "--verify").AssertOK(t)
+
+	// Bulk archive ignores forgotten session; --unforget restores it when asked.
+	h.Run("archive").AssertOK(t)
+	if h.Run("show", id).ExitCode == 0 {
+		t.Fatalf("bulk archive re-ingested forgotten session")
+	}
+	h.Run("archive", "--unforget", id).AssertOK(t)
+	h.Run("show", id).AssertOK(t)
+}

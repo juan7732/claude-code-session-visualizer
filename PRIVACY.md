@@ -21,7 +21,8 @@ sent over the network, so you can judge that for yourself.
 - The only network request `skit` ever makes itself is the download of one model file from Hugging Face, and only when
   **you** run `skit embed` to turn on search by meaning. The app itself makes no direct network request.
 - The archive it keeps contains everything your transcripts contain, secrets included, for as long as you keep it.
-  Deleting `~/.sessionkit/` removes all of it.
+  `skit forget <session>` (or **Session › Forget from Archive…** in the app) purges a single session from the archive,
+  index, vectors, and annotations; deleting `~/.sessionkit/` removes all of it.
 
 ## What it reads
 
@@ -65,6 +66,7 @@ shell's profile, as opening a terminal would. Nothing of the answer is stored.
 | `~/.sessionkit/archive/`                                       | A lossless copy of every transcript: plain JSONL under zstd. Everything Claude Code recorded is in it: prompts, answers, tool calls and their results, the system prompt and tool definitions.                                           | The archiver (`skit serve`), `skit archive`         |
 | `~/.sessionkit/skit.sqlite` (and `-wal`, `-shm`)               | The index: each session's summary and numbers, the text of prompts, answers and tool results for search, the paths of files touched, which skills, agents and connectors were used, and, after `skit embed`, vectors computed from text. | The archiver, `skit archive`, `skit embed`          |
 | `~/.sessionkit/annotations.json`                               | The pins, tags and notes you add to sessions.                                                                                                                                                                                            | You, in the app or with `skit annotate`             |
+| `~/.sessionkit/forgotten.json`                                 | Session IDs you deleted with `skit forget`, so background sweeps and live views ignore transcripts still present in Claude Code or Antigravity.                                                                                          | You, with `skit forget` or **Forget from Archive…** |
 | `~/.sessionkit/pricing.json`                                   | The local pricing table (rates per million tokens for Claude and Gemini models) used to compute API-equivalent value. Never overwritten once created.                                                                                    | The engine on first run, or you by hand             |
 | `~/.sessionkit/models/`                                        | The embedding model, a public file, once downloaded.                                                                                                                                                                                     | `skit embed`                                        |
 | `~/.sessionkit/serve.log`                                      | The archiver's log: times, session ids, record counts and errors, which can name file paths. It is cut back when it passes 50 MB.                                                                                                        | The archiver                                        |
@@ -122,9 +124,24 @@ so.
 
 ## Retention and deletion
 
-Everything is kept on your disk for as long as you keep it. The archive exists to outlast Claude Code's own cleanup, so
-nothing in it expires, and `skit` has no command that deletes from it. That includes a single session: today the only
-complete removal is of the whole archive.
+Everything is kept on your disk for as long as you keep it. The archive exists to outlast Claude Code's and
+Antigravity's own cleanup, so nothing in it expires automatically.
+
+**Removing a single session (`skit forget`).** Running `skit forget <session>` (with interactive confirmation or
+`--yes`) or choosing **Session › Forget from Archive…** in SessionVisualizer removes one session completely from
+`~/.sessionkit/`:
+
+1. Deletes its compressed `.jsonl.zst` copy, any `.prev-<time>` snapshots, and its companion folder (subagents, spilled
+   tool outputs, task logs, and archived artifacts) under `~/.sessionkit/archive/`.
+2. Deletes its rows from `skit.sqlite` (`sessions`, `segments`, `chunks`, `files`, `uses`, `offered`, `artifacts`),
+   rebuilds the FTS5 inverted index so deleted tokens do not remain in shadow pages, prunes orphaned vectors, runs
+   `VACUUM`, and truncates `skit.sqlite-wal`.
+3. Removes its entry from `~/.sessionkit/annotations.json` and records its ID in `~/.sessionkit/forgotten.json` so the
+   background archiver will not re-ingest it while Claude Code or Antigravity still holds the original transcript on
+   disk (`skit forget <id> --undo` or `skit archive --unforget <id>` clears that tombstone).
+
+Claude Code's and Antigravity's own source files are never modified or deleted by `skit forget`; delete the original
+transcript in `~/.claude` or `~/.gemini/antigravity` yourself if you also want the harness copy removed.
 
 To remove everything SessionVisualizer has written:
 

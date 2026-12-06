@@ -100,6 +100,9 @@ type Options struct {
 	// copy. Off by default: the archive is lossless, and `skit context` needs
 	// these records to explain what the model received (ADR 0007).
 	StripRequests bool
+	// Unforget clears a prior `skit forget` tombstone for this session before
+	// archiving it again.
+	Unforget bool
 }
 
 // Result says what Ingest did.
@@ -184,6 +187,15 @@ func (a *Archive) Ingest(l catalog.Located, opt Options) (Result, error) {
 	}
 	defer unlock()
 
+	if opt.Unforget {
+		if err := a.Unforget(l.File.ID); err != nil {
+			return res, err
+		}
+	} else if a.IsForgotten(l.File.ID) {
+		res.Action = "forgotten"
+		return res, nil
+	}
+
 	keep := !opt.StripRequests
 	fp := sourceFingerprint(l)
 	row, err := a.Store.Session(l.File.ID)
@@ -222,10 +234,16 @@ func (a *Archive) Ingest(l catalog.Located, opt Options) (Result, error) {
 	}
 	allowSmaller := row != nil && row.Archived() && row.KeepsRequests && !keep
 	var keptSub []string
+	companionDst := filepath.Join(filepath.Dir(res.Path), l.File.ID)
 	if s.Harness == transcript.HarnessAntigravity {
-		keptSub, err = a.copyAntigravityCompanion(l, s, filepath.Join(filepath.Dir(res.Path), l.File.ID), keep, allowSmaller)
+		keptSub, err = a.copyAntigravityCompanion(l, s, companionDst, keep, allowSmaller)
 	} else {
-		keptSub, err = a.copyCompanion(filepath.Join(filepath.Dir(l.File.Path), l.File.ID), filepath.Join(filepath.Dir(res.Path), l.File.ID), keep, allowSmaller)
+		keptSub, err = a.copyCompanion(filepath.Join(filepath.Dir(l.File.Path), l.File.ID), companionDst, keep, allowSmaller)
+		if err == nil {
+			var keptFH []string
+			keptFH, err = a.copyFileHistory(l.File.Path, l.File.ID, filepath.Join(companionDst, "file-history"))
+			keptSub = append(keptSub, keptFH...)
+		}
 	}
 	res.Kept = append(res.Kept, keptSub...)
 	if err != nil {
@@ -235,7 +253,7 @@ func (a *Archive) Ingest(l catalog.Located, opt Options) (Result, error) {
 	if err := a.Store.UpsertSummary(rowFor(l, s, sum)); err != nil {
 		return res, err
 	}
-	if err := a.Store.ReplaceSegments(l.File.ID, Segments(s)); err != nil {
+	if err := a.Store.ReplaceSegments(l.File.ID, SegmentsWithRelations(s, rel)); err != nil {
 		return res, err
 	}
 	// Once the index holds vectors, cut the replaced segments immediately so
@@ -283,7 +301,7 @@ func (a *Archive) Load(id string) (*transcript.Session, *store.SessionRow, error
 	if err != nil {
 		return nil, row, err
 	}
-	s.ID = id
+	s.SetCanonicalID(id)
 	if row.Harness != "" {
 		s.Harness = row.Harness
 	} else if s.Harness == "" {
@@ -354,9 +372,14 @@ func parseZstWithHarness(path, harness string) (*transcript.Session, error) {
 
 // Segments turns a session (and its subagents) into searchable pieces: one per
 // content block with text, kinds prompt | context | assistant | thinking |
-// tool_use | tool_result | summary. Tool results are capped so one giant
+// tool_use | tool_result | summary | file. Tool results are capped so one giant
 // output cannot dominate the index.
 func Segments(s *transcript.Session) []store.Segment {
+	return SegmentsWithRelations(s, s.Relations())
+}
+
+// SegmentsWithRelations is Segments when the caller has already derived `rel`.
+func SegmentsWithRelations(s *transcript.Session, rel *transcript.Relations) []store.Segment {
 	var out []store.Segment
 	add := func(sess *transcript.Session, agent string) {
 		for _, p := range sess.Prompts {
@@ -402,6 +425,43 @@ func Segments(s *transcript.Session) []store.Segment {
 	for _, sa := range s.Subagents {
 		if sa.Session != nil {
 			add(sa.Session, sa.AgentID)
+		}
+	}
+	if rel != nil {
+		for _, f := range rel.Files {
+			type turnFileTouch struct {
+				turn   int
+				action int
+				at     time.Time
+				mode   string
+			}
+			var byTurn []turnFileTouch
+			idxByTurn := map[int]int{}
+			for _, tc := range f.Touches {
+				if pos, ok := idxByTurn[tc.Turn]; ok {
+					if tc.Mode == "write" {
+						byTurn[pos].mode = "write"
+					}
+					continue
+				}
+				idxByTurn[tc.Turn] = len(byTurn)
+				byTurn = append(byTurn, turnFileTouch{turn: tc.Turn, action: tc.Action, at: tc.At, mode: tc.Mode})
+			}
+			text := f.Path
+			if len(f.Places) > 0 && f.Places[0] != "" && f.Places[0] != f.Path {
+				text = f.Path + "\n" + f.Places[0]
+			}
+			for _, tf := range byTurn {
+				out = append(out, store.Segment{
+					Session: s.ID,
+					Turn:    tf.turn,
+					Action:  tf.action,
+					Kind:    "file",
+					Tool:    tf.mode,
+					At:      tf.at,
+					Text:    text,
+				})
+			}
 		}
 	}
 	return out

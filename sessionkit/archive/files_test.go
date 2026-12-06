@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/catalog"
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/search"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/store"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/transcript"
 )
@@ -86,5 +88,81 @@ func TestFileNow(t *testing.T) {
 	a.Store.ReplaceFiles("s1", []store.FileRow{{Path: big, Raw: "big.txt", Reads: 1, FirstAt: at, LastAt: at}})
 	if v, _ := a.FileNow(big, "", true); !v.Truncated || len(v.Text) != MaxFileText || v.Bytes != int64(2*MaxFileText) {
 		t.Fatalf("a large file: truncated=%v len=%d bytes=%d reason=%q", v.Truncated, len(v.Text), v.Bytes, v.Reason)
+	}
+}
+
+func TestArchiveMirrorsFileHistoryAndIndexesFileKindSearch(t *testing.T) {
+	claude := t.TempDir()
+	proj := filepath.Join(claude, "projects", "-Users-me-work")
+	id := "99999999-0000-0000-0000-000000000099"
+	fhDir := filepath.Join(claude, "file-history", id)
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(fhDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fhDir, "deadbeef@v1"), []byte("line1\nold_value\nline3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	jsonl := strings.Join([]string{
+		`{"type":"file-history-snapshot","messageId":"u1","snapshot":{"messageId":"u1","trackedFileBackups":{"/Users/me/work/pkg/engine_target.go":{"backupFileName":"deadbeef@v1","version":1}}}}`,
+		`{"type":"user","uuid":"u1","sessionId":"` + id + `","cwd":"/Users/me/work","turnOrigin":"human","timestamp":"2026-12-03T10:00:00Z","message":{"role":"user","content":"Update the handler"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","requestId":"r1","timestamp":"2026-12-03T10:00:01Z","message":{"model":"claude-fable-5-1","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"/Users/me/work/pkg/engine_target.go","old_string":"old_value","new_string":"new_value"}}],"usage":{"input_tokens":10,"output_tokens":10}}}`,
+		`{"type":"user","uuid":"tr1","parentUuid":"a1","timestamp":"2026-12-03T10:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}`,
+		`{"type":"assistant","uuid":"a2","parentUuid":"tr1","requestId":"r2","timestamp":"2026-12-03T10:00:03Z","message":{"model":"claude-fable-5-1","stop_reason":"end_turn","content":[{"type":"text","text":"All done."}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	}, "\n") + "\n"
+	srcPath := filepath.Join(proj, id+".jsonl")
+	if err := os.WriteFile(srcPath, []byte(jsonl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := catalog.InspectDir(claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc, err := rep.Find(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a, err := OpenAt(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if _, err := a.Ingest(loc, Options{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate Claude Code sweeping both the transcript and file-history!
+	if err := os.RemoveAll(claude); err != nil {
+		t.Fatal(err)
+	}
+	emptyRep := &catalog.Report{}
+	res, err := a.Resolve(emptyRep, id)
+	if err != nil {
+		t.Fatalf("Resolve from archive after sweep: %v", err)
+	}
+	turn0 := 0
+	sv, err := a.SessionFile(res, "/Users/me/work/pkg/engine_target.go", &turn0)
+	if err != nil {
+		t.Fatalf("SessionFile from archived file-history: %v", err)
+	}
+	if sv.AtTurn == nil || sv.AtTurn.Text != "line1\nnew_value\nline3\n" || sv.AtTurn.Source != "file_history" {
+		t.Fatalf("AtTurn = %+v, want reconstructed from archived file_history", sv.AtTurn)
+	}
+	if len(sv.Touches) != 1 || sv.Touches[0].LinesAdded != 1 || sv.Touches[0].LinesRemoved != 1 {
+		t.Fatalf("Touches = %+v", sv.Touches)
+	}
+
+	// --kind file search finds engine_target.go; --no-tools omits it unless --kind file is asked.
+	hits, err := search.Run(a.Store, "engine_target.go", search.Options{Kinds: []string{"file"}})
+	if err != nil || len(hits) != 1 || hits[0].Kind != "file" || hits[0].Tool != "write" || hits[0].Turn != 0 {
+		t.Fatalf("search --kind file = %+v, err=%v", hits, err)
+	}
+	noToolHits, err := search.Run(a.Store, "engine_target.go", search.Options{NoTools: true})
+	if err != nil || len(noToolHits) != 0 {
+		t.Fatalf("search --no-tools should omit file segments when --kind file is not set: %+v %v", noToolHits, err)
 	}
 }

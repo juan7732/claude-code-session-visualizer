@@ -275,9 +275,12 @@ nonisolated struct BraidContent: Sendable {
                                  height: 9 + 16 + 5 + max(17.5, text.height) + 10,
                                  tip: "Turn \(turn.index) · you: " + SessionModel.firstLine(prompt.text, max: 160))
         }
-        let line = task.map { "Background task \($0.id) finished: \($0.label ?? "")" } ?? "The agent continued without a prompt from you."
+        let line = turn.inferred
+            ? "Prompt from before this session was resumed (turn boundary inferred)."
+            : (task.map { "Background task \($0.id) finished: \($0.label ?? "")" } ?? "The agent continued without a prompt from you.")
+        let whoLabel = turn.inferred ? "Resumed (inferred)" : SessionModel.originLabel(turn.origin)
         let text = LaidText(line, font: CanvasFont.strand, width: BR.promptWidth - 18, maxLines: 2, lineHeight: 16)
-        return PromptContent(human: false, who: LaidText(SessionModel.originLabel(turn.origin), font: CanvasFont.title, width: 150), time: time, right: .empty, text: text,
+        return PromptContent(human: false, who: LaidText(whoLabel, font: CanvasFont.title, width: 150), time: time, right: .empty, text: text,
                              height: 7 + 16 + 4 + max(16, text.height) + 7, tip: "Turn \(turn.index) · " + line)
     }
 

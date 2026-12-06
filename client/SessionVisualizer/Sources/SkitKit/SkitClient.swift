@@ -88,6 +88,9 @@ public struct SkitClient: Sendable {
         "GET /v0/artifacts",
         "GET /v0/sessions/{id}/artifacts",
         "GET /v0/sessions/{id}/artifacts/{name}",
+        "GET /v0/sessions/{id}/attachments",
+        "GET /v0/sessions/{id}/file",
+        "DELETE /v0/sessions/{id}",
     ]
 
     /// The required routes `served` lacks. Query strings in the listing are ignored.
@@ -184,6 +187,19 @@ public struct SkitClient: Sendable {
         try await call("GET", "/v0/sessions/\(Self.escape(id))/images/\(index)") { $0 }
     }
 
+    /// Every `attachment` record injected between actions (`GET /v0/sessions/{id}/attachments`).
+    public func attachments(session id: String) async throws -> [SessionAttachment] {
+        try await get("/v0/sessions/\(Self.escape(id))/attachments")
+    }
+
+    /// Reconstructed per-turn snapshots and per-write unified diffs for one file touched in `session`
+    /// (`GET /v0/sessions/{id}/file?path=&turn=`).
+    public func sessionFile(session id: String, path: String, turn: Int? = nil) async throws -> SessionFileView {
+        var q = "path=" + Self.escape(path)
+        if let turn { q += "&turn=\(turn)" }
+        return try await get("/v0/sessions/\(Self.escape(id))/file?" + q)
+    }
+
     /// Deliverables across archived and live Antigravity sessions (`skit artifacts`).
     public func artifacts(session: String? = nil, project: String? = nil, kind: String? = nil, query: String? = nil) async throws -> [ArtifactItem] {
         var parts: [String] = []
@@ -243,6 +259,12 @@ public struct SkitClient: Sendable {
     /// Archives the given sessions now (all of them when `ids` is empty).
     public func archive(ids: [String] = []) async throws -> [ArchiveResult] {
         try await send("POST", "/v0/archive", body: try JSONSerialization.data(withJSONObject: ["ids": ids]))
+    }
+
+    /// Removes one session from the archive, SQLite index, vectors, and annotations,
+    /// and records its ID in `forgotten.json` (`DELETE /v0/sessions/{id}`).
+    public func forget(session id: String) async throws -> ForgetResult {
+        try await send("DELETE", "/v0/sessions/\(Self.escape(id))", body: nil)
     }
 
     // MARK: -

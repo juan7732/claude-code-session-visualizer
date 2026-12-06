@@ -241,6 +241,8 @@ final class FilesState {
     var lightbox: Int?
     /// For the chosen file: the file as it is now, or each touch the session made.
     var showsTouches = false
+    /// Nil shows the file on disk now; a turn number shows the reconstructed snapshot after that turn.
+    var selectedTurn: Int?
 }
 
 /// What the global Artifacts gallery page shows.
@@ -413,6 +415,8 @@ final class WindowState {
     var paletteShown = false
     /// The sheet that links `skit` into the terminal (SessionVisualizer › Install Command Line Tool…).
     var commandLineToolShown = false
+    /// Session ID pending destructive confirmation for Forget from Archive… (#14).
+    var forgetCandidateID: String?
     /// A node to select once the session it belongs to has loaded (a link, a search hit).
     var pending: Pending?
 

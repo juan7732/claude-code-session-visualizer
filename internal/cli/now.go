@@ -51,6 +51,7 @@ has been running for a while.`,
 			// The index names sessions Claude Code has not titled in the tail; it is not needed otherwise.
 			if a, err := archive.Open(); err == nil {
 				defer a.Close()
+				rep = a.FilterCatalog(rep)
 				opt.Known = func(id string) (string, string) { return a.Known(id) }
 			}
 			out, err := (&now.Reader{}).Read(rep, opt)

@@ -46,6 +46,46 @@ type Report struct {
 	GeminiConfigDir string              `json:"-"`
 }
 
+// Without returns a shallow copy of r omitting any session (or live entry) whose
+// canonical ID is in omit. Used so forgotten sessions stay invisible while the
+// source harness still holds the transcript on disk (issue #14).
+func (r *Report) Without(omit map[string]bool) *Report {
+	if r == nil || len(omit) == 0 {
+		return r
+	}
+	cp := *r
+	cp.Projects = make([]Project, 0, len(r.Projects))
+	cp.Totals = Totals{}
+	cp.AntigravitySessions = 0
+	for _, p := range r.Projects {
+		var kept []SessionFile
+		for _, sf := range p.Sessions {
+			if omit[sf.ID] {
+				continue
+			}
+			kept = append(kept, sf)
+			cp.Totals.Sessions++
+			cp.Totals.Subagents += sf.Subagents
+			cp.Totals.Bytes += sf.Bytes + sf.SubagentBytes
+			if sf.Harness == "antigravity" {
+				cp.AntigravitySessions++
+			}
+		}
+		if len(kept) > 0 {
+			cp.Projects = append(cp.Projects, Project{Slug: p.Slug, Dir: p.Dir, Sessions: kept})
+		}
+	}
+	if len(r.Live) > 0 {
+		cp.Live = make([]LiveSession, 0, len(r.Live))
+		for _, lv := range r.Live {
+			if !omit[lv.SessionID] {
+				cp.Live = append(cp.Live, lv)
+			}
+		}
+	}
+	return &cp
+}
+
 // Retention is the sweep setting: transcripts older than CleanupPeriodDays are deleted at startup.
 type Retention struct {
 	CleanupPeriodDays int    `json:"cleanup_period_days"`

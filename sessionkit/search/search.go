@@ -81,7 +81,7 @@ type Options struct {
 }
 
 // Kinds are the kinds of segment a search can be narrowed to.
-var Kinds = []string{"prompt", "assistant", "thinking", "tool_use", "tool_result", "context", "summary"}
+var Kinds = []string{"prompt", "assistant", "thinking", "tool_use", "tool_result", "context", "summary", "file"}
 
 // ErrUnknownKind: a kind filter names no kind.
 var ErrUnknownKind = errors.New("unknown kind")
@@ -125,8 +125,8 @@ func (opt Options) filter() (conds []string, args []any, err error) {
 			args = append(args, k)
 		}
 	}
-	if opt.NoTools {
-		conds = append(conds, "g.kind NOT IN ('tool_use', 'tool_result')")
+	if opt.NoTools && !slices.Contains(kinds, "file") {
+		conds = append(conds, "g.kind NOT IN ('tool_use', 'tool_result', 'file')")
 	}
 	return conds, args, nil
 }

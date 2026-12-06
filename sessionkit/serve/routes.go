@@ -33,9 +33,10 @@ func (s *Server) routes(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version": s.Version,
 		"routes": []string{
-			"GET /v0/status", "GET /v0/sessions?project=&limit=&harness=", "GET /v0/now?minutes=&harness=", "GET /v0/overview?project=&slug=&harness=", "GET /v0/file?path=&session=&text=0", "GET /v0/sessions/{id}", "GET /v0/sessions/{id}/stats",
+			"GET /v0/status", "GET /v0/sessions?project=&limit=&harness=", "GET /v0/now?minutes=&harness=", "GET /v0/overview?project=&slug=&harness=", "GET /v0/file?path=&session=&text=0", "GET /v0/sessions/{id}", "DELETE /v0/sessions/{id}", "GET /v0/sessions/{id}/stats",
 			"GET /v0/sessions/{id}/turns/{n}", "GET /v0/sessions/{id}/actions/{n}?agent=", "GET /v0/sessions/{id}/actions/{n}/context?full=1", "GET /v0/sessions/{id}/compactions/{n}?full=1",
 			"GET /v0/sessions/{id}/relations", "GET /v0/sessions/{id}/time?top=", "GET /v0/sessions/{id}/export?format=markdown&turn=&thinking=", "GET /v0/sessions/{id}/images", "GET /v0/sessions/{id}/images/{n}",
+			"GET /v0/sessions/{id}/attachments", "GET /v0/sessions/{id}/file?path=&turn=",
 			"GET /v0/sessions/{id}/artifacts", "GET /v0/sessions/{id}/artifacts/{name}?raw=1", "GET /v0/artifacts?session=&project=&kind=&q=",
 			"GET /v0/sessions/{id}/annotations", "PATCH /v0/sessions/{id}/annotations", "GET /v0/annotations", "GET /v0/claude?root=", "GET /v0/primitives?kind=&name=&days=&unused=1&root=",
 			"GET /v0/search?q=&mode=&limit=&harness=&project=&session=&kind=&tools=&prefix=&all=&min_cosine=&min_z=", "POST /v0/archive", "GET /v0/archive/verify?id=",
@@ -49,6 +50,7 @@ func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	rep = s.Archive.FilterCatalog(rep)
 	c, err := s.Archive.Store.Counts()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -109,6 +111,7 @@ func (s *Server) now(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	rep = s.Archive.FilterCatalog(rep)
 	out, err := s.Now.Read(rep, opt)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -395,6 +398,46 @@ func (s *Server) images(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res.Session.Images())
 }
 
+func (s *Server) sessionAttachments(w http.ResponseWriter, r *http.Request) {
+	res, ok := s.resolve(w, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, res.Session.Attachments())
+}
+
+func (s *Server) sessionFile(w http.ResponseWriter, r *http.Request) {
+	res, ok := s.resolve(w, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	path := q.Get("path")
+	if path == "" {
+		writeError(w, http.StatusBadRequest, "path is required")
+		return
+	}
+	var turnPtr *int
+	if tStr := q.Get("turn"); tStr != "" {
+		n, err := strconv.Atoi(tStr)
+		if err != nil || n < 0 {
+			writeError(w, http.StatusBadRequest, "turn must be a non-negative number")
+			return
+		}
+		turnPtr = &n
+	}
+	v, err := s.Archive.SessionFile(res, path, turnPtr)
+	if errors.Is(err, archive.ErrUntouchedInSession) {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
 // image returns one image's bytes with its media type. The only /v0 route
 // that is not JSON.
 func (s *Server) image(w http.ResponseWriter, r *http.Request) {
@@ -631,6 +674,26 @@ type ArchiveRequest struct {
 	IDs           []string `json:"ids"`
 	Project       string   `json:"project"`
 	StripRequests bool     `json:"strip_requests"` // drop api-request* from the copy (smaller, loses `context`)
+	Unforget      bool     `json:"unforget,omitempty"`
+}
+
+func (s *Server) forgetSession(w http.ResponseWriter, r *http.Request) {
+	rep, err := s.Inspect()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	res, err := s.Archive.Forget(rep, r.PathValue("id"))
+	if err != nil {
+		var nf *archive.NotFoundError
+		if errors.As(err, &nf) {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) archive(w http.ResponseWriter, r *http.Request) {
@@ -676,6 +739,7 @@ func (s *Server) ingest(rep *catalog.Report, req ArchiveRequest) ([]archive.Resu
 			targets = append(targets, l)
 		}
 	} else {
+		rep = s.Archive.FilterCatalog(rep)
 		for _, l := range rep.Sessions() {
 			if l.File.Kind == "main" && (req.Project == "" || strings.Contains(strings.ToLower(l.Project.Slug), strings.ToLower(req.Project))) {
 				targets = append(targets, l)
@@ -684,7 +748,7 @@ func (s *Server) ingest(rep *catalog.Report, req ArchiveRequest) ([]archive.Resu
 	}
 	results := []archive.Result{}
 	for _, l := range targets {
-		res, err := s.Archive.Ingest(l, archive.Options{StripRequests: req.StripRequests})
+		res, err := s.Archive.Ingest(l, archive.Options{StripRequests: req.StripRequests, Unforget: req.Unforget})
 		if err != nil {
 			s.Logf("archive %s: %v", l.File.ID, err)
 			res.Action, res.Error = "failed", err.Error()

@@ -160,5 +160,6 @@ struct SessionActions: View {
         Button("Export as Markdown…") { if let session = store.session(id) { Exporter.saveSession(session, store: store) } }
         Divider()
         Button("Archive Now") { Task { await store.archiveNow(id) } }
+        Button("Forget from Archive…", role: .destructive) { window.forgetCandidateID = id }
     }
 }

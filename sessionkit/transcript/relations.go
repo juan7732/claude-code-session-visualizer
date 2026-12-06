@@ -710,9 +710,9 @@ func pathClean(p string) string {
 }
 
 // writesTo says whether a shell command writes the path: a redirect, tee, an
-// in-place edit, or the destination of cp, mv or touch.
+// in-place edit, the destination of cp, mv or touch, or an inline script write.
 func writesTo(cmd, path string) bool {
-	// Find the path as plain text, then look at what stands just before it.
+	// Find the path as plain text, then look at what stands just before or after it.
 	// Running one pattern per path over the whole command (commands can be
 	// whole files in a heredoc) was most of the relations pass.
 	for from := 0; ; {
@@ -724,17 +724,28 @@ func writesTo(cmd, path string) bool {
 		if writeBefore.MatchString(cmd[max(0, i-writeLookback):i]) {
 			return true
 		}
+		end := i + len(path)
+		if writeAfter.MatchString(cmd[end:min(len(cmd), end+writeLookahead)]) {
+			return true
+		}
 		from = i + 1
 	}
 }
 
 // writeBefore matches what precedes a path that is being written: a redirect,
-// tee, an in-place sed, or the source argument of cp or mv, or touch.
-var writeBefore = regexp.MustCompile(`(?:>{1,2}\s*|tee\s+(?:-a\s+)?|sed\s+-i[^|;&\n]*\s|cp\s+\S+\s+|mv\s+\S+\s+|touch\s+)$`)
+// tee, an in-place sed, the destination of cp or mv, touch, or an inline file write call.
+var writeBefore = regexp.MustCompile(`(?:>{1,2}\s*['"]?|tee\s+(?:-a\s+)?['"]?|sed\s+-i[^|;&\n]*\s['"]?|cp\s+\S+\s+['"]?|mv\s+\S+\s+['"]?|touch\s+['"]?|(?:writeFile(?:Sync)?|appendFile(?:Sync)?|os\.WriteFile|File\.write)\s*\(\s*['"]?)$`)
+
+// writeAfter matches what follows a path in an inline Python/Ruby/pathlib write
+// (`open("path", "w")`, `Path("path").write_text(...)`).
+var writeAfter = regexp.MustCompile(`^['"]?(?:\s*,\s*['"][wa][b+]?['"]|\)\.write_(?:text|bytes)\s*\()`)
 
 // writeLookback is how far before a path writeBefore looks: room for a long
 // sed expression or a long source path.
-const writeLookback = 512
+const (
+	writeLookback  = 512
+	writeLookahead = 64
+)
 
 // errorText renders a record's error field: a string, or an object's message.
 func errorText(raw json.RawMessage) string {

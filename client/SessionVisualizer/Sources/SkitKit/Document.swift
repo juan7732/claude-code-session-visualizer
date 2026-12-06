@@ -22,6 +22,8 @@ public struct SessionDocument: Codable, Sendable, Equatable, Identifiable {
     public var archivedOnly: Bool?
     public var partial: Bool?
     public var branches: Int?
+    public var parentSessionId: String?
+    @EmptyWhenNull public var childSessionIds: [String]
 
     @EmptyWhenNull public var prompts: [Prompt]
     @EmptyWhenNull public var turns: [Turn]
@@ -39,6 +41,8 @@ public struct SessionDocument: Codable, Sendable, Equatable, Identifiable {
         case firstAt = "first_at"
         case lastAt = "last_at"
         case archivedOnly = "archived_only"
+        case parentSessionId = "parent_session_id"
+        case childSessionIds = "child_session_ids"
         case prompts, turns, actions, compactions, subagents, summary
         case toolCalls = "tool_calls"
         case prLinks = "pr_links"
@@ -118,11 +122,12 @@ public struct Turn: Codable, Sendable, Equatable {
     public var cacheSavedUsd: Double?
     public var apiErrors: Int
     public var rewound: Bool
+    public var inferred: Bool
 
     public var isHuman: Bool { origin == "human" }
     public var duration: TimeInterval { max(0, endAt.timeIntervalSince(startAt)) }
 
-    public init(index: Int, origin: String, promptIndex: Int?, startAt: Date, endAt: Date, actionIndexes: [Int], toolCalls: Int, usage: Usage, costUsd: Double? = nil, cacheSavedUsd: Double? = nil, apiErrors: Int = 0, rewound: Bool = false) {
+    public init(index: Int, origin: String, promptIndex: Int?, startAt: Date, endAt: Date, actionIndexes: [Int], toolCalls: Int, usage: Usage, costUsd: Double? = nil, cacheSavedUsd: Double? = nil, apiErrors: Int = 0, rewound: Bool = false, inferred: Bool = false) {
         self.index = index
         self.origin = origin
         self.promptIndex = promptIndex
@@ -135,10 +140,11 @@ public struct Turn: Codable, Sendable, Equatable {
         self.cacheSavedUsd = cacheSavedUsd
         self.apiErrors = apiErrors
         self.rewound = rewound
+        self.inferred = inferred
     }
 
     enum CodingKeys: String, CodingKey {
-        case index, origin, prompt, actions, usage, rewound
+        case index, origin, prompt, actions, usage, rewound, inferred
         case startAt = "start_at"
         case endAt = "end_at"
         case toolCalls = "tool_calls"
@@ -165,6 +171,7 @@ public struct Turn: Codable, Sendable, Equatable {
         cacheSavedUsd = try c.decodeIfPresent(Double.self, forKey: .cacheSavedUsd)
         apiErrors = try c.decodeIfPresent(Int.self, forKey: .apiErrors) ?? 0
         rewound = try c.decodeIfPresent(Bool.self, forKey: .rewound) ?? false
+        inferred = try c.decodeIfPresent(Bool.self, forKey: .inferred) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {

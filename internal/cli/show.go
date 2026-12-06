@@ -137,6 +137,19 @@ func printTimeline(w io.Writer, s *transcript.Session, rel *transcript.Relations
 		}
 		fmt.Fprintf(w, "Battle   %s (%s)\n", s.BattleID, outcome)
 	}
+	if s.ParentSessionID != "" || len(s.ChildSessionIDs) > 0 {
+		var parts []string
+		if s.ParentSessionID != "" {
+			parts = append(parts, "continued from "+s.ParentSessionID)
+		}
+		if len(s.ChildSessionIDs) > 0 {
+			parts = append(parts, "continued in "+strings.Join(s.ChildSessionIDs, ", "))
+		}
+		fmt.Fprintf(w, "Lineage  %s\n", strings.Join(parts, " · "))
+	}
+	if s.Totals.InferredTurns > 0 {
+		fmt.Fprintf(w, "Note     %d pre-resume turn(s) inferred from missing parent links, end_turn stops, or idle gaps\n", s.Totals.InferredTurns)
+	}
 	if s.Partial {
 		fmt.Fprintln(w, "Note     transcript ends mid-line: the session is still being written")
 	}
@@ -151,6 +164,8 @@ func printTimeline(w io.Writer, s *transcript.Session, rel *transcript.Relations
 	for _, t := range s.Turns {
 		if t.Prompt != nil {
 			turnOf[t.Prompt] = t.Index
+		} else if t.Inferred {
+			events = append(events, event{t.StartAt, fmt.Sprintf("turn %d", t.Index), "inferred pre-resume turn (earlier prompt not in this file)"})
 		} else {
 			events = append(events, event{t.StartAt, fmt.Sprintf("turn %d", t.Index), fmt.Sprintf("started by %s (no human prompt)", t.Origin)})
 		}

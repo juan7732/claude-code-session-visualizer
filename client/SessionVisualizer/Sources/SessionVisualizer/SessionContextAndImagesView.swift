@@ -21,12 +21,6 @@ struct ContextKindList: View {
                         state.contextKind = kind.name
                     }
                 }
-                let attachments = model.doc.summary.attachments ?? 0
-                if attachments > 0 {
-                    Text("\(attachments) attachment\(attachments == 1 ? "" : "s") between actions (the environment, skill listings, reminders) are not listed here: the engine does not serve them as a list yet. `skit show --context` prints them.")
-                        .font(.system(size: 11.5)).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 10).padding(.top, 10)
-                }
             }
             .padding(.horizontal, 8).padding(.bottom, 20)
         }
@@ -61,20 +55,35 @@ struct ContextGallery: View {
     var blocks: [FilesContent.ContextBlock]
 
     var body: some View {
-        let prompts = Set(blocks.map(\.turn)).count
+        let turnsCount = Set(blocks.filter { $0.turn >= 0 }.map(\.turn)).count
+        let attachmentCount = blocks.filter { $0.source == "attachment" }.count
+        let promptBlockCount = blocks.count - attachmentCount
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Injected context").font(.display(20))
-                    Text(blocks.isEmpty ? "No injected blocks in this session." : "\(blocks.count) block\(blocks.count == 1 ? "" : "s") on \(prompts) prompt\(prompts == 1 ? "" : "s"): what Claude Code added to what you wrote.")
+                    Text(blocks.isEmpty
+                         ? "No injected blocks or attachments in this session."
+                         : summarySubtitle(promptBlocks: promptBlockCount, attachments: attachmentCount, turns: turnsCount))
                         .font(.system(size: 12.5)).foregroundStyle(palette.ink2)
                 }
                 ForEach(blocks) { block in
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack {
+                        HStack(spacing: 8) {
+                            Badge(text: block.source == "attachment" ? "attachment" : "prompt",
+                                  color: block.source == "attachment" ? palette.ctx : palette.muted)
                             Text(block.kind.uppercased()).font(.caps).tracking(0.9).foregroundStyle(palette.muted)
+                            if let filename = block.filename, !filename.isEmpty {
+                                Text(Format.homeRelative(filename)).font(.system(size: 11, design: .monospaced)).foregroundStyle(palette.muted).lineLimit(1).truncationMode(.middle)
+                            }
                             Spacer()
-                            Button("turn \(block.turn)") { window.reveal(.turn(block.turn), in: model) }.buttonStyle(.plain).foregroundStyle(palette.accent).font(.system(size: 12))
+                            if let act = block.action, act >= 0 {
+                                Button("turn \(max(0, block.turn)) · action \(act)") { window.reveal(.action(act), in: model) }
+                                    .buttonStyle(.plain).foregroundStyle(palette.accent).font(.system(size: 12))
+                            } else if block.turn >= 0 {
+                                Button("turn \(block.turn)") { window.reveal(.turn(block.turn), in: model) }
+                                    .buttonStyle(.plain).foregroundStyle(palette.accent).font(.system(size: 12))
+                            }
                             Text(block.at.formatted(date: .omitted, time: .shortened)).font(.system(size: 11)).foregroundStyle(palette.muted)
                         }
                         Text(block.text.count > 900 ? String(block.text.prefix(900)) + "…" : block.text)
@@ -92,6 +101,17 @@ struct ContextGallery: View {
             .padding(.horizontal, 28).padding(.top, 18).padding(.bottom, 60)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func summarySubtitle(promptBlocks: Int, attachments: Int, turns: Int) -> String {
+        var parts: [String] = []
+        if promptBlocks > 0 {
+            parts.append("\(promptBlocks) prompt block\(promptBlocks == 1 ? "" : "s")")
+        }
+        if attachments > 0 {
+            parts.append("\(attachments) attachment\(attachments == 1 ? "" : "s") between actions")
+        }
+        return parts.joined(separator: " and ") + (turns > 0 ? " across \(turns) turn\(turns == 1 ? "" : "s")." : ".")
     }
 }
 
@@ -307,23 +327,49 @@ nonisolated extension FilesContent {
     struct ContextBlock: Identifiable, Equatable, Sendable {
         var id: Int
         var turn: Int
+        var action: Int? = nil
         var at: Date
         var kind: String
         var text: String
+        var source: String = "prompt"
+        var role: String? = nil
+        var filename: String? = nil
     }
 
-    /// The blocks Claude Code injected into the prompts, in order.
-    static func context(of model: SessionModel) -> [ContextBlock] {
-        var out: [ContextBlock] = []
+    /// The blocks injected into prompts and `attachment` records between actions, in chronological order.
+    static func context(of model: SessionModel, attachments: [SessionAttachment] = []) -> [ContextBlock] {
+        var raw: [ContextBlock] = []
         for turn in model.doc.turns {
             guard let prompt = model.prompt(ofTurn: turn.index) else { continue }
             for block in prompt.context {
                 let text = block.text ?? ""
                 let (kind, body) = named(text, type: block.type)
-                out.append(ContextBlock(id: out.count, turn: turn.index, at: prompt.at, kind: kind, text: body))
+                raw.append(ContextBlock(id: raw.count, turn: turn.index, at: prompt.at, kind: kind, text: body, source: "prompt"))
             }
         }
-        return out
+        for att in attachments {
+            let label = att.kind.replacingOccurrences(of: "_", with: " ")
+            let (_, body) = named(att.text, type: label)
+            raw.append(ContextBlock(
+                id: raw.count,
+                turn: att.turn,
+                action: att.action >= 0 ? att.action : nil,
+                at: att.at,
+                kind: label,
+                text: body.isEmpty ? att.text : body,
+                source: "attachment",
+                role: att.role,
+                filename: att.filename
+            ))
+        }
+        if !attachments.isEmpty {
+            raw.sort { a, b in
+                if a.at != b.at { return a.at < b.at }
+                return a.id < b.id
+            }
+            for i in raw.indices { raw[i].id = i }
+        }
+        return raw
     }
 
     /// `<system-reminder>…</system-reminder>` is a "system reminder": the tag names the block, and is not shown twice.

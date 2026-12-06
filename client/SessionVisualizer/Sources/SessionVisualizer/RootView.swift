@@ -32,6 +32,22 @@ struct RootView: View {
         .sheet(isPresented: Binding(get: { window.commandLineToolShown }, set: { window.commandLineToolShown = $0 })) {
             Themed { CommandLineToolView { window.commandLineToolShown = false } }
         }
+        .alert("Forget Session from Archive?", isPresented: Binding(get: { window.forgetCandidateID != nil }, set: { if !$0 { window.forgetCandidateID = nil } })) {
+            Button("Cancel", role: .cancel) { window.forgetCandidateID = nil }
+            Button("Forget Session", role: .destructive) {
+                guard let target = window.forgetCandidateID else { return }
+                window.forgetCandidateID = nil
+                Task {
+                    if await store.forgetSession(target), window.sessionID == target {
+                        window.page = .sessions
+                    }
+                }
+            }
+        } message: {
+            let target = window.forgetCandidateID ?? ""
+            let label = store.session(target)?.title ?? Format.shortID(target)
+            Text("Removes “\(label)” from ~/.sessionkit (archived copies, SQLite search index, orphaned vectors, and annotations) and adds its ID to forgotten.json so background sweeps do not re-ingest it. Source files in Claude Code or Antigravity are never touched.")
+        }
         // A link from a note or a pull request: skit-visualizer://session/<id>?view=…&action=…
         .onOpenURL { url in
             guard let target = SessionLink.parse(url) else {

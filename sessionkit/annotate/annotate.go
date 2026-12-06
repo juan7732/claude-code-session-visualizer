@@ -130,6 +130,31 @@ func Apply(home, id string, p Patch) (Annotation, error) {
 	return a, replace(Path(home), append(b, '\n'))
 }
 
+// Delete removes every annotation for id from <home>/annotations.json.
+func Delete(home, id string) (bool, error) {
+	if _, err := os.Stat(Path(home)); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	unlock, err := lock(home)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	all, err := All(home)
+	if err != nil {
+		return false, err
+	}
+	if _, ok := all[id]; !ok {
+		return false, nil
+	}
+	delete(all, id)
+	b, err := json.MarshalIndent(all, "", "  ")
+	if err != nil {
+		return false, err
+	}
+	return true, replace(Path(home), append(b, '\n'))
+}
+
 // lock takes the cross-process lock on the annotations of a skit home.
 func lock(home string) (unlock func(), err error) {
 	f, err := os.OpenFile(Path(home)+".lock", os.O_CREATE|os.O_RDWR, 0o600)

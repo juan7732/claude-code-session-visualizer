@@ -29,14 +29,17 @@ type Summary struct {
 	Duration  string    `json:"duration"`
 	// InTurns is the part of Duration spent inside turns, as `skit time` counts
 	// it. The rest was the session waiting, for its human or for background work.
-	InTurns               string `json:"in_turns,omitempty"`
-	Partial               bool   `json:"partial,omitempty"`
-	BattleID              string `json:"battle_id,omitempty"`
-	WinningConversationID string `json:"winning_conversation_id,omitempty"`
+	InTurns               string   `json:"in_turns,omitempty"`
+	Partial               bool     `json:"partial,omitempty"`
+	BattleID              string   `json:"battle_id,omitempty"`
+	WinningConversationID string   `json:"winning_conversation_id,omitempty"`
+	ParentSessionID       string   `json:"parent_session_id,omitempty"`
+	ChildSessionIDs       []string `json:"child_session_ids,omitempty"`
 
-	Prompts     int `json:"prompts"`
-	Turns       int `json:"turns"`        // agent turns answering a prompt
-	SystemTurns int `json:"system_turns"` // agent turns started by notifications etc.
+	Prompts       int `json:"prompts"`
+	Turns         int `json:"turns"`                    // agent turns answering a prompt
+	SystemTurns   int `json:"system_turns"`             // agent turns started by notifications etc.
+	InferredTurns int `json:"inferred_turns,omitempty"` // pre-resume turns inferred without an explicit prompt record
 	// Rewound turns and actions sit on branches the conversation left (/rewind).
 	// Every other count and Usage include them; RewoundUsage is their share.
 	RewoundTurns   int               `json:"rewound_turns"`
@@ -164,7 +167,8 @@ func Compute(s *transcript.Session, project string, opt Options) Summary {
 		GitBranch: s.GitBranch, Versions: s.Versions, FirstAt: s.FirstAt, LastAt: s.LastAt,
 		Duration: FormatDuration(s.Duration()), Partial: s.Partial,
 		BattleID: s.BattleID, WinningConversationID: s.WinningConversationID,
-		Prompts: t.Prompts, Turns: t.Turns, SystemTurns: t.SystemTurns, Requests: t.Requests, ToolCalls: t.ToolCalls, ToolErrors: t.ToolErrors,
+		ParentSessionID: s.ParentSessionID, ChildSessionIDs: s.ChildSessionIDs,
+		Prompts: t.Prompts, Turns: t.Turns, SystemTurns: t.SystemTurns, InferredTurns: t.InferredTurns, Requests: t.Requests, ToolCalls: t.ToolCalls, ToolErrors: t.ToolErrors,
 		Unpaired: t.UnpairedToolUses, Images: t.Images, Compactions: t.Compactions, APIErrors: t.APIErrors,
 		Subagents: t.Subagents, Branches: s.Branches, Usage: t.Usage, PRLinks: s.PRLinks,
 		Synthetic: t.Synthetic, Injected: t.InjectedBlocks, Attachments: t.Attachments,

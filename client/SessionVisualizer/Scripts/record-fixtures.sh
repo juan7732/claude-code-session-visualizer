@@ -173,6 +173,7 @@ get "/v0/sessions/$id/relations" relations.json
 get "/v0/sessions/$out_id/relations" relations-outside.json
 get "/v0/sessions/$id/time?top=3" time.json
 get "/v0/sessions/$id/images" images.json
+get "/v0/sessions/$id/attachments" attachments.json
 get "/v0/sessions/$id/compactions/0" compaction.json
 get "/v0/sessions/$id/export?turn=0" export-turn.md
 get "/v0/sessions/$id/annotations" annotation-empty.json
@@ -180,7 +181,9 @@ send PATCH "/v0/sessions/$id/annotations" '{"pinned":true,"add_tags":["keep"],"n
 get /v0/annotations annotations.json
 send POST /v0/archive "{\"ids\":[\"$id\"]}" archive.json
 get "/v0/search?q=Bash&session=$id&limit=50" search.json
+get "/v0/search?q=y.go&kind=file&session=$id&limit=50" search-files.json
 get "/v0/file?path=/xxx/y.go&session=$id" file.json
+get "/v0/sessions/$ag_id/file?path=$ag_dir/brain/$ag_id/plan.md" session-file.json
 get "/v0/search?q=xxxx&kind=prompt&limit=50" search-prompts.json
 curl -sS --fail-with-body --unix-socket "$sock" -X POST -d "{\"ids\":[\"$prim_id\"]}" "http://skit/v0/archive" -o /dev/null
 get /v0/primitives primitives.json

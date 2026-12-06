@@ -65,6 +65,7 @@ enum AppActions {
             if let id { Task { await store.togglePin(id) } }
         })
         out.append(AppAction(title: "Archive Now", enabled: id != nil) { if let id { Task { await store.archiveNow(id) } } })
+        out.append(AppAction(title: "Forget Session from Archive…", enabled: id != nil) { if let id { window.forgetCandidateID = id } })
         out.append(AppAction(title: "Install Command Line Tool…") { window.commandLineToolShown = true })
         out.append(AppAction(title: "Settings…", shortcut: "⌘,", run: openSettings))
         return out
@@ -214,6 +215,7 @@ struct AppCommands: Commands {
             .disabled(sessionID == nil)
             Divider()
             Button("Archive Now") { if let sessionID { Task { await store.archiveNow(sessionID) } } }.disabled(sessionID == nil)
+            Button("Forget from Archive…", role: .destructive) { if let sessionID { window?.forgetCandidateID = sessionID } }.disabled(sessionID == nil)
             Divider()
             Button("Back") { window?.goBack() }
                 .keyboardShortcut("[", modifiers: .command)

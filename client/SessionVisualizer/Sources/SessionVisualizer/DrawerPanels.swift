@@ -40,6 +40,8 @@ struct DrawerDetails: View {
                 Sub("\(offset(turn.startAt)) · \(SessionModel.originLabel(turn.origin).lowercased()) · \(SessionModel.duration(turn.duration))")
                 if let prompt {
                     Full(prompt.text)
+                } else if turn.inferred {
+                    Sub("Resumed session: the human prompt that started this turn lived in the previous session file, so this boundary was inferred.")
                 } else {
                     Sub("The agent kept working without a prompt from you: a \(SessionModel.originLabel(turn.origin).lowercased()) opened this turn.")
                 }

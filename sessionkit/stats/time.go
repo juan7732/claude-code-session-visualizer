@@ -59,12 +59,13 @@ func (s *Split) add(o Split) {
 // TurnTime is one turn's share. Its Seconds leave out ForYou: stretches inside
 // the turn's span that were the human's (see TimeOf).
 type TurnTime struct {
-	Turn    int       `json:"turn"`
-	Origin  string    `json:"origin"`
-	At      time.Time `json:"at"`
-	End     time.Time `json:"end"`
-	Actions int       `json:"actions"`
-	ForYou  float64   `json:"waiting_for_you_seconds,omitempty"`
+	Turn     int       `json:"turn"`
+	Origin   string    `json:"origin"`
+	Inferred bool      `json:"inferred,omitempty"`
+	At       time.Time `json:"at"`
+	End      time.Time `json:"end"`
+	Actions  int       `json:"actions"`
+	ForYou   float64   `json:"waiting_for_you_seconds,omitempty"`
 	Split
 }
 
@@ -138,7 +139,7 @@ func TimeOf(s *transcript.Session, rel *transcript.Relations, top int) Time {
 
 	var inTurns, forBackground time.Duration
 	for i, t := range s.Turns {
-		tt := TurnTime{Turn: t.Index, Origin: t.Origin, At: t.StartAt, End: t.EndAt, Actions: len(t.Actions)}
+		tt := TurnTime{Turn: t.Index, Origin: t.Origin, Inferred: t.Inferred, At: t.StartAt, End: t.EndAt, Actions: len(t.Actions)}
 		total := t.Duration()
 		var model, tools, subs, waiting, away time.Duration
 		cursor := t.StartAt
@@ -183,7 +184,7 @@ func TimeOf(s *transcript.Session, rel *transcript.Relations, top int) Time {
 			prev := s.Turns[i-1]
 			if gap := t.StartAt.Sub(prev.EndAt); gap > 0 {
 				w := Wait{AfterTurn: prev.Index, BeforeTurn: t.Index, At: prev.EndAt, End: t.StartAt, Seconds: secs(gap), For: "you"}
-				if t.Origin != "human" {
+				if t.Origin != "human" && !t.Inferred {
 					w.For = "background"
 					forBackground += gap
 				}

@@ -136,6 +136,9 @@ func printTime(w io.Writer, t stats.Time) {
 		if x.Waiting > 0 {
 			fmt.Fprintf(w, " · waiting %s", dur(x.Waiting))
 		}
+		if x.Inferred {
+			fmt.Fprint(w, "  (inferred)")
+		}
 		fmt.Fprintln(w)
 	}
 }

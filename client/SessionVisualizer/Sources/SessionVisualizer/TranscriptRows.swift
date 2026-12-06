@@ -136,11 +136,16 @@ private struct SystemLine: View {
         let t = model.turn(turn)
         // The background task this turn picks up, when its first action reads one.
         let task = t?.actionIndexes.compactMap { model.action($0) }.flatMap { model.tools(of: $0) }.compactMap { model.tasksByPickup[$0.id] }.first
+        let inferred = t?.inferred == true
+        let whoLabel = inferred ? "Resumed turn (inferred)" : SessionModel.originLabel(t?.origin ?? "system")
+        let detailText = inferred
+            ? "earlier prompt was in the previous session; turn boundary inferred"
+            : (task.map { "background task \($0.id) finished\($0.label.map { " (\($0))" } ?? ""), the agent picks it up" } ?? "the agent continued on its own")
         HStack(spacing: 8) {
             Image(systemName: "clock.arrow.circlepath").font(.system(size: 11)).foregroundStyle(palette.ctx)
-            (Text(SessionModel.originLabel(t?.origin ?? "system")).fontWeight(.semibold).foregroundStyle(palette.ink)
+            (Text(whoLabel).fontWeight(.semibold).foregroundStyle(palette.ink)
                 + Text(" · \(t?.startAt.formatted(date: .omitted, time: .shortened) ?? "") · ")
-                + Text(task.map { "background task \($0.id) finished\($0.label.map { " (\($0))" } ?? ""), the agent picks it up" } ?? "the agent continued on its own"))
+                + Text(detailText))
                 .font(.system(size: 12)).foregroundStyle(palette.ink2).lineLimit(2)
             Spacer(minLength: 0)
         }

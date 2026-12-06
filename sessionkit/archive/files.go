@@ -3,6 +3,8 @@ package archive
 import (
 	"errors"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -45,6 +47,86 @@ type FileHistory struct {
 
 // ErrUntouched is returned for a path no archived session touched.
 var ErrUntouched = errors.New("no archived session touched this path")
+
+// ErrUntouchedInSession is returned when a session did not touch the requested path.
+var ErrUntouchedInSession = errors.New("this session did not touch this path")
+
+// SessionFile reconstructs per-turn file snapshots and per-write unified diffs
+// for a file touched by `r.Session` (#5). Works for both archived and live
+// unarchived sessions, consulting archived companion `file-history/` backups
+// first, then live `<claude>/file-history/<id>/` backups, then tool calls and
+// on-disk text.
+func (a *Archive) SessionFile(r Resolved, asked string, turn *int) (transcript.SessionFileView, error) {
+	s := r.Session
+	if s == nil || strings.TrimSpace(asked) == "" {
+		return transcript.SessionFileView{}, ErrUntouchedInSession
+	}
+	rel := r.Relations()
+	cleanAsked := filepath.ToSlash(filepath.Clean(asked))
+	var matched *transcript.FileTouched
+	for i := range rel.Files {
+		f := &rel.Files[i]
+		if f.Path == asked || filepath.ToSlash(filepath.Clean(f.Path)) == cleanAsked {
+			matched = f
+			break
+		}
+		for _, pl := range f.Places {
+			if pl == asked || filepath.ToSlash(filepath.Clean(pl)) == cleanAsked {
+				matched = f
+				break
+			}
+		}
+		if matched != nil {
+			break
+		}
+	}
+	if matched == nil {
+		return transcript.SessionFileView{}, ErrUntouchedInSession
+	}
+
+	resolvedPath := ""
+	if where, err := a.Store.FilePath(s.ID, matched.Path); err == nil && where != "" {
+		resolvedPath = where
+	}
+	if resolvedPath == "" {
+		for _, pl := range matched.Places {
+			if st, err := os.Stat(pl); err == nil && st.Mode().IsRegular() {
+				resolvedPath = pl
+				break
+			}
+		}
+		if resolvedPath == "" && len(matched.Places) > 0 {
+			resolvedPath = matched.Places[0]
+		}
+	}
+
+	var backupDirs []string
+	var sourcePath string
+	if row, err := a.Store.Session(s.ID); err == nil && row != nil {
+		if row.Archived() {
+			backupDirs = append(backupDirs, filepath.Join(filepath.Dir(row.ArchivePath), s.ID, "file-history"))
+		}
+		sourcePath = row.SourcePath
+	}
+	if sourcePath == "" && !strings.HasSuffix(s.Path, ".zst") {
+		sourcePath = s.Path
+	}
+	if liveFH := claudeFileHistoryDir(sourcePath, s.ID); liveFH != "" {
+		backupDirs = append(backupDirs, liveFH)
+	}
+
+	var diskText *string
+	if resolvedPath != "" {
+		if st, err := os.Stat(resolvedPath); err == nil && st.Mode().IsRegular() && st.Size() <= MaxFileText {
+			if b, rerr := os.ReadFile(resolvedPath); rerr == nil && isText(b, false) {
+				str := string(b)
+				diskText = &str
+			}
+		}
+	}
+
+	return transcript.BuildSessionFile(s, *matched, resolvedPath, asked, turn, backupDirs, diskText), nil
+}
 
 // fileRows is what the index keeps of a session's files: one row per file,
 // at the first of its likely places that is on disk now, or at the likeliest

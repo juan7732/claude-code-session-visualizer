@@ -142,6 +142,8 @@ final class AppStore {
     private(set) var images: [String: Loadable<[SessionImage]>] = [:]
     /// Antigravity deliverables of each opened session (`brain/<id>/*`).
     private(set) var sessionArtifacts: [String: Loadable<[ArtifactItem]>] = [:]
+    /// `attachment` records injected between actions in each opened session (`GET /v0/sessions/{id}/attachments`).
+    private(set) var sessionAttachments: [String: Loadable<[SessionAttachment]>] = [:]
     /// Cross-session Antigravity deliverables gallery (`GET /v0/artifacts`).
     private(set) var artifactsGallery: Loadable<[ArtifactItem]>?
     /// The last thing that went wrong after the engine was ready (a failed pin, a failed refresh).
@@ -516,6 +518,8 @@ final class AppStore {
             compactionDetails[old] = nil
             times[old] = nil
             images[old] = nil
+            sessionArtifacts[old] = nil
+            sessionAttachments[old] = nil
         }
     }
 
@@ -667,7 +671,7 @@ final class AppStore {
             // Dropped while it was being read again: nobody shows it any more.
             guard case .loaded = models[id] else { return }
             // What a view had asked for is asked for again: a view asks once, when it appears.
-            let hadTime = times[id] != nil, hadImages = images[id] != nil, hadStats = stats[id] != nil, hadArtifacts = sessionArtifacts[id] != nil
+            let hadTime = times[id] != nil, hadImages = images[id] != nil, hadStats = stats[id] != nil, hadArtifacts = sessionArtifacts[id] != nil, hadAttachments = sessionAttachments[id] != nil
             generations[id, default: 0] += 1
             models[id] = .loaded(model)
             used(id)
@@ -677,10 +681,12 @@ final class AppStore {
             times[id] = nil
             images[id] = nil
             sessionArtifacts[id] = nil
+            sessionAttachments[id] = nil
             if hadTime { await loadTime(id) }
             if hadImages { await loadImages(id) }
             if hadStats { await loadStats(id) }
             if hadArtifacts { await loadSessionArtifacts(id) }
+            if hadAttachments { await loadSessionAttachments(id) }
         } catch {
             notice = "\(error)"
         }
@@ -789,6 +795,27 @@ final class AppStore {
             result = .loaded([])
         }
         if generations[id, default: 0] == generation { sessionArtifacts[id] = result }
+    }
+
+    func loadSessionAttachments(_ id: String) async {
+        if case .loaded = sessionAttachments[id] { return }
+        let generation = generations[id, default: 0]
+        sessionAttachments[id] = .loading
+        let result: Loadable<[SessionAttachment]>
+        do {
+            result = .loaded(try await client.attachments(session: id))
+        } catch {
+            result = .loaded([])
+        }
+        if generations[id, default: 0] == generation { sessionAttachments[id] = result }
+    }
+
+    func readSessionFile(session id: String, path: String, turn: Int? = nil) async -> Loadable<SessionFileView> {
+        do {
+            return .loaded(try await client.sessionFile(session: id, path: path, turn: turn))
+        } catch {
+            return .failed("\(error)")
+        }
     }
 
     func loadArtifactsGallery() async {
@@ -917,6 +944,38 @@ final class AppStore {
             notice = results.first.map { "Archive: \($0.action), \($0.records) records." }
         } catch {
             notice = "\(error)"
+        }
+    }
+
+    /// Purges a single session from the archive and index (`DELETE /v0/sessions/{id}`).
+    @discardableResult
+    func forgetSession(_ id: String) async -> Bool {
+        do {
+            let res = try await client.forget(session: id)
+            sessions.removeAll { $0.id == id }
+            sessionsByID[id] = nil
+            liveIDs.remove(id)
+            annotations[id] = nil
+            stats[id] = nil
+            models[id] = nil
+            modelOrder.removeAll { $0 == id }
+            generations[id, default: 0] += 1
+            actionDetails[id] = nil
+            stepDetails[id] = nil
+            compactionDetails[id] = nil
+            times[id] = nil
+            images[id] = nil
+            sessionArtifacts[id] = nil
+            sessionAttachments[id] = nil
+            overviews.removeAll()
+            primitives.removeAll()
+            primitiveDetails.removeAll()
+            artifactsGallery = nil
+            notice = "Forgot \(Format.shortID(res.id)) (\(res.removedFiles) archive file\(res.removedFiles == 1 ? "" : "s") removed)."
+            return true
+        } catch {
+            notice = "\(error)"
+            return false
         }
     }
 }

@@ -17,7 +17,8 @@ struct FilesView: View {
     var body: some View {
         let state = window.files
         let files = FilesContent.files(of: model, matching: state.filter)
-        let blocks = FilesContent.context(of: model)
+        let attachments: [SessionAttachment] = if case .loaded(let list) = store.sessionAttachments[id] { list } else { [] }
+        let blocks = FilesContent.context(of: model, attachments: attachments)
         let images: [SessionImage] = if case .loaded(let list) = store.images[id] { list } else { [] }
         let artifacts: [ArtifactItem] = if case .loaded(let list) = store.sessionArtifacts[id] { list } else { [] }
         let showsArtifactsTab = !artifacts.isEmpty || model.doc.summary.harness == "antigravity"
@@ -67,11 +68,13 @@ struct FilesView: View {
         .task(id: id) {
             await store.loadImages(id)
             await store.loadSessionArtifacts(id)
+            await store.loadSessionAttachments(id)
         }
         // A link to a file, or a file chosen on the Summary's map: show it here.
         .onChange(of: window.selection, initial: true) { _, key in
             if case .file(let path) = key, model.filesByPath[path] != nil {
                 state.tab = .files
+                if state.selected != path { state.selectedTurn = nil }
                 state.selected = path
             }
         }
@@ -109,6 +112,7 @@ struct FilesView: View {
                         ForEach(files, id: \.path) { file in
                             FilesListRow(selected: file.path == chosen, symbol: "doc", title: FilesContent.name(file.path),
                                          facts: FilesContent.facts(file), detail: Format.middleEllipsis(Format.homeRelative(file.path), max: 52)) {
+                                if state.selected != file.path { state.selectedTurn = nil }
                                 state.selected = file.path
                                 if window.selection != nil { window.selection = .file(file.path) }
                             }
@@ -168,12 +172,14 @@ struct FilesListRow: View {
 /// One file: where in the session it was touched, the file as it is now, and
 /// each touch with the command or edit that made it and what came back.
 private struct FileDetail: View {
+    @Environment(AppStore.self) private var store
     @Environment(WindowState.self) private var window
     @Environment(\.palette) private var palette
     @AppStorage(SettingsKey.inspector) private var inspector = true
     var model: SessionModel
     var file: Relations.FileTouched
     @State private var all = false
+    @State private var sessionFile: Loadable<SessionFileView> = .loading
 
     private static let first = 40
 
@@ -209,27 +215,34 @@ private struct FileDetail: View {
             if state.showsTouches {
                 touches(name)
             } else {
-                FilePane(model: model, file: file)
+                FilePane(model: model, file: file, sessionFile: sessionFile)
             }
         }
         .padding(.horizontal, 28).padding(.top, 18).padding(.bottom, state.showsTouches ? 0 : 18)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .task(id: file.path + "\n" + model.doc.id) {
+            sessionFile = .loading
+            sessionFile = await store.readSessionFile(session: model.doc.id, path: file.path)
+        }
     }
 
     /// What the session did to the file, a card a touch.
     private func touches(_ name: String) -> some View {
         let shown = all ? file.touches : Array(file.touches.prefix(Self.first))
+        let diffsByTool: [String: SessionFileView.TouchDiff] = if case .loaded(let sv) = sessionFile {
+            Dictionary(sv.touches.map { ($0.toolId, $0) }, uniquingKeysWith: { a, _ in a })
+        } else {
+            [:]
+        }
         return ScrollView {
             // A plain stack: a file has tens of touches, not thousands.
             VStack(alignment: .leading, spacing: 12) {
                 ForEach(Array(shown.enumerated()), id: \.offset) { _, touch in
-                    TouchCard(model: model, touch: touch, name: name)
+                    TouchCard(model: model, touch: touch, touchDiff: diffsByTool[touch.toolId], name: name)
                 }
                 if file.touches.count > shown.count {
                     Button("Show the other \(file.touches.count - shown.count) touches") { all = true }.buttonStyle(.plain).foregroundStyle(palette.accent)
                 }
-                Text("Each touch shows the command or edit that made it. The file as it was at that turn, and what each write changed, are not here yet (issue #5).")
-                    .font(.system(size: 11.5)).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: 900, alignment: .leading)
             .padding(.bottom, 60)
@@ -264,33 +277,59 @@ private struct TouchCard: View {
     @Environment(\.palette) private var palette
     var model: SessionModel
     var touch: Relations.FileTouched.Touch
+    var touchDiff: SessionFileView.TouchDiff?
     var name: String
 
     var body: some View {
         let call = model.toolsByID[touch.toolId]
+        let diffText = touchDiff?.diff?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Badge(text: touch.mode, color: touch.mode == "write" ? palette.ok : palette.muted)
                 Text(call?.displayName ?? touch.tool).font(.system(size: 12.5, weight: .semibold)).fixedSize()
-                Text(call.map { $0.input?["description"]?.string ?? ($0.family == .file ? "" : SessionModel.firstLine($0.label, max: 120)) } ?? "")
+                if let added = touchDiff?.linesAdded, let removed = touchDiff?.linesRemoved, added > 0 || removed > 0 {
+                    HStack(spacing: 4) {
+                        if added > 0 { Text("+\(added)").foregroundStyle(palette.ok) }
+                        if removed > 0 { Text("-\(removed)").foregroundStyle(palette.err) }
+                    }
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .fixedSize()
+                }
+                Text(call.map { $0.input?["description"]?.string ?? $0.input?["toolSummary"]?.string ?? ($0.family == .file ? "" : SessionModel.firstLine($0.label, max: 120)) } ?? "")
                     .font(.system(size: 12.5)).foregroundStyle(palette.ink2).lineLimit(1)
                 Spacer(minLength: 8)
+                if touchDiff?.hasSnapshot == true {
+                    Button("File at turn \(touch.turn)") {
+                        window.files.selectedTurn = touch.turn
+                        window.files.showsTouches = false
+                    }
+                    .buttonStyle(.plain).foregroundStyle(palette.accent).font(.system(size: 11.5))
+                    .help("Show the reconstructed file after turn \(touch.turn)")
+                }
                 Button("turn \(touch.turn) · action \(touch.action)") { window.reveal(.action(touch.action), in: model) }
                     .buttonStyle(.plain).foregroundStyle(palette.accent).font(.system(size: 12)).help("Show in the Transcript")
                 Text(NowLine.offset(touch.at, from: model.doc.turns.first?.startAt ?? model.doc.firstAt))
                     .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(palette.muted).fixedSize()
             }
-            if let call {
+            if !diffText.isEmpty {
+                UnifiedDiffView(diff: diffText)
+            } else if let call {
                 Pre(text: FilesContent.excerpt(of: FilesContent.source(call), around: name), query: name, limit: 4000)
-                if let head = call.resultHead, !head.isEmpty || call.isError {
-                    Text((call.isError ? "✕ " : "→ ") + (head.isEmpty ? "failed" : head))
-                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(call.isError ? palette.err : palette.muted).lineLimit(2)
-                }
+            }
+            if let call, let head = call.resultHead, !head.isEmpty || call.isError {
+                Text((call.isError ? "✕ " : "→ ") + (head.isEmpty ? "failed" : head))
+                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(call.isError ? palette.err : palette.muted).lineLimit(2)
             }
         }
         .padding(12)
         .background(palette.panel, in: RoundedRectangle(cornerRadius: Metric.radius, style: .continuous))
         .contextMenu {
+            if touchDiff?.hasSnapshot == true {
+                Button("View File After Turn \(touch.turn)") {
+                    window.files.selectedTurn = touch.turn
+                    window.files.showsTouches = false
+                }
+            }
             Button("Inspect the Call") {
                 UserDefaults.standard.set(true, forKey: SettingsKey.inspector)
                 window.selection = .tool(touch.toolId)
@@ -300,6 +339,74 @@ private struct TouchCard: View {
                 window.transcript.focus = .action(touch.action)
                 window.sessionView = .canvas
             }
+        }
+    }
+}
+
+/// Unified diff renderer coloring `+`, `-`, and `@@` lines cleanly inside a TouchCard.
+private struct UnifiedDiffView: View {
+    @Environment(\.palette) private var palette
+    var diff: String
+    @State private var expanded = false
+
+    private static let previewLines = 60
+
+    var body: some View {
+        let allLines = diff.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let shown = expanded ? allLines : Array(allLines.prefix(Self.previewLines))
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(shown.enumerated()), id: \.offset) { _, line in
+                let kind = classify(line)
+                Text(line.isEmpty ? " " : line)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(foreground(kind))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 1.5)
+                    .background(background(kind))
+            }
+            if allLines.count > shown.count {
+                Button("Show \(allLines.count - shown.count) more diff lines") { expanded = true }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11))
+                    .foregroundStyle(palette.accent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+            }
+        }
+        .padding(.vertical, 6)
+        .background(palette.bg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(palette.line, lineWidth: 1)
+        }
+    }
+
+    private enum LineKind { case header, hunk, added, removed, context }
+
+    private func classify(_ line: String) -> LineKind {
+        if line.hasPrefix("--- ") || line.hasPrefix("+++ ") { return .header }
+        if line.hasPrefix("@@ ") { return .hunk }
+        if line.hasPrefix("+") { return .added }
+        if line.hasPrefix("-") { return .removed }
+        return .context
+    }
+
+    private func foreground(_ kind: LineKind) -> Color {
+        switch kind {
+        case .header, .hunk: palette.muted
+        case .added: palette.ok
+        case .removed: palette.err
+        case .context: palette.ink2
+        }
+    }
+
+    private func background(_ kind: LineKind) -> Color {
+        switch kind {
+        case .added: palette.ok.opacity(0.10)
+        case .removed: palette.err.opacity(0.10)
+        case .hunk: palette.panel2.opacity(0.55)
+        case .header, .context: .clear
         }
     }
 }

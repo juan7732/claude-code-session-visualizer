@@ -382,6 +382,7 @@ func (a *Archive) SessionArtifacts(r Resolved) []store.ArtifactItem {
 // Artifacts lists deliverables across archived sessions AND any live unarchived
 // Antigravity sessions on disk, newest first.
 func (a *Archive) Artifacts(rep *catalog.Report, f store.ArtifactFilter) ([]store.ArtifactItem, error) {
+	rep = a.FilterCatalog(rep)
 	indexed, err := a.Store.Artifacts(f)
 	if err != nil {
 		return nil, err

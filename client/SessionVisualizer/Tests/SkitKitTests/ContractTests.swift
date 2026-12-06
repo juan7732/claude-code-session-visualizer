@@ -384,6 +384,21 @@ import Testing
         #expect(file.path == "/xxx/y.go" && !file.exists && file.reason == "deleted" && file.text == nil)
         let entry = try #require(file.sessions.first)
         #expect(entry.session.hasPrefix("aaaaaaaa") && entry.raw == "/xxx/y.go" && entry.writes == 1 && entry.reads == 0 && entry.firstAt <= entry.lastAt)
+
+        // Session-scoped file history (`GET /v0/sessions/{id}/file`) reconstructs snapshots and per-write diffs (#5).
+        let sf = try decode(SessionFileView.self, "session-file.json")
+        #expect(sf.session.hasPrefix("eeeeeeee") && sf.snapshots.count == 1)
+        #expect(sf.snapshots[0].text == "# Unified Plan\n" && sf.snapshots[0].exists)
+        #expect(sf.touches.count == 1 && sf.touches[0].linesAdded == 1 && sf.touches[0].diff?.contains("+# Unified Plan") == true)
+
+        // Session-wide attachments (`GET /v0/sessions/{id}/attachments`) and `--kind file` search (#5).
+        let attachments = try decode([SessionAttachment].self, "attachments.json")
+        #expect(attachments.count == 3)
+        #expect(attachments.map(\.kind) == ["environment", "instructions", "compact_file_reference"])
+        #expect(attachments[2].filename == "/Xxxxx/xxxx/xxxx/notes.md")
+
+        let fileHits = try decode([SearchHit].self, "search-files.json")
+        #expect(fileHits.count == 1 && fileHits[0].kind == "file" && fileHits[0].tool == "write" && fileHits[0].turn == 0)
     }
 
     /// `skit images`: where each picture is, never its bytes.

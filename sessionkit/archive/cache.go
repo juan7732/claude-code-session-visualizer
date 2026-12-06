@@ -70,6 +70,24 @@ func (a *Archive) CachedSessions() int {
 	return len(a.cache.entries)
 }
 
+// EvictCache drops any cached session matching id from memory.
+func (a *Archive) EvictCache(id string) {
+	if a.cache == nil || id == "" {
+		return
+	}
+	a.cache.mu.Lock()
+	defer a.cache.mu.Unlock()
+	kept := a.cache.entries[:0]
+	for _, e := range a.cache.entries {
+		if e.res.Session != nil && e.res.Session.ID == id {
+			continue
+		}
+		kept = append(kept, e)
+	}
+	clear(a.cache.entries[len(kept):])
+	a.cache.entries = kept
+}
+
 // holds reports whether key is cached, whatever its stamp: somebody is
 // reading that session.
 func (c *cache) holds(key string) bool {

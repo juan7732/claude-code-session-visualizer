@@ -11,7 +11,7 @@ import (
 )
 
 func newArchive() *cobra.Command {
-	var strip, verify bool
+	var strip, verify, unforget bool
 	var project string
 	cmd := &cobra.Command{
 		Use:   "archive [session...]",
@@ -52,9 +52,13 @@ nothing and exits non-zero when a copy is missing, corrupt or the wrong length.`
 					if err != nil {
 						return err
 					}
+					if !unforget && a.IsForgotten(l.File.ID) {
+						return fmt.Errorf("session %s was forgotten; pass --unforget to archive it again", l.File.ID)
+					}
 					targets = append(targets, l)
 				}
 			} else {
+				rep = a.FilterCatalog(rep)
 				for _, l := range rep.Sessions() {
 					if l.File.Kind != "main" || (project != "" && !strings.Contains(strings.ToLower(l.Project.Slug), strings.ToLower(project))) {
 						continue
@@ -65,7 +69,7 @@ nothing and exits non-zero when a copy is missing, corrupt or the wrong length.`
 			var results []archive.Result
 			counts := map[string]int{}
 			for _, l := range targets {
-				res, err := a.Ingest(l, archive.Options{StripRequests: strip})
+				res, err := a.Ingest(l, archive.Options{StripRequests: strip, Unforget: unforget})
 				if err != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "skit: %s: %v\n", short(l.File.ID), err)
 					res.Action, res.Error = "failed", err.Error()
@@ -100,6 +104,7 @@ nothing and exits non-zero when a copy is missing, corrupt or the wrong length.`
 	cmd.Flags().BoolVar(&strip, "strip-requests", false, "drop api-request* records from the raw copy (smaller; skit context then cannot explain archived actions)")
 	cmd.Flags().StringVarP(&project, "project", "p", "", "only projects whose slug contains this text")
 	cmd.Flags().BoolVar(&verify, "verify", false, "check every archived copy against the index instead of archiving; changes nothing")
+	cmd.Flags().BoolVar(&unforget, "unforget", false, "clear a prior 'skit forget' tombstone for the named session(s) and archive them again")
 	return cmd
 }
 

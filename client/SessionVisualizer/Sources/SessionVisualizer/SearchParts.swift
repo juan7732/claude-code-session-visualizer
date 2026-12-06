@@ -73,7 +73,7 @@ enum SearchKind {
     /// The scopes of a search, in the order of the scope bar.
     static let scopes: [(kind: String, label: String)] = [
         ("", "Everything"), ("prompt", "Prompts"), ("assistant", "Responses"), ("thinking", "Thinking"),
-        ("tool_use", "Tool inputs"), ("tool_result", "Tool results"),
+        ("tool_use", "Tool inputs"), ("tool_result", "Tool results"), ("file", "Files"),
     ]
 
     static func label(_ kind: String) -> String { kind.replacingOccurrences(of: "_", with: " ") }
@@ -85,6 +85,7 @@ enum SearchKind {
         case "thinking": "brain"
         case "tool_use": "terminal"
         case "tool_result": "arrow.turn.down.right"
+        case "file": "doc"
         case "summary": "scissors"
         default: "doc.text"
         }
@@ -96,6 +97,7 @@ enum SearchKind {
         case "assistant": palette.accent
         case "thinking": palette.muted
         case "tool_use", "tool_result": palette.tool
+        case "file": palette.ok
         case "summary": palette.warn
         default: palette.ctx
         }
@@ -119,7 +121,7 @@ enum SearchMode {
     /// Scopes available in a mode: tool calls and tool results have no vectors in Meaning mode.
     static func scopes(for mode: String) -> [(kind: String, label: String)] {
         mode == meaning
-            ? SearchKind.scopes.filter { $0.kind != "tool_use" && $0.kind != "tool_result" }
+            ? SearchKind.scopes.filter { $0.kind != "tool_use" && $0.kind != "tool_result" && $0.kind != "file" }
             : SearchKind.scopes
     }
 

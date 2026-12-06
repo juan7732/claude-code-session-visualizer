@@ -91,9 +91,14 @@ private struct SummaryHead: View {
 
     var body: some View {
         let note = store.annotation(session.id)
+        let parentID = session.parentSessionId ?? store.model(session.id)?.doc.parentSessionId
+        let childIDs = session.childSessionIds ?? store.model(session.id)?.doc.childSessionIds ?? []
         VStack(alignment: .leading, spacing: 0) {
             Text(session.title).font(.display(30)).tracking(-0.3).textSelection(.enabled)
             when.padding(.top, 6)
+            if (parentID != nil && parentID?.isEmpty == false) || !childIDs.isEmpty {
+                lineageRow(parentID: parentID, childIDs: childIDs).padding(.top, 6)
+            }
             tagRow(note).padding(.top, 10)
         }
     }
@@ -126,6 +131,30 @@ private struct SummaryHead: View {
             }
         }
         .font(.label(12)).foregroundStyle(palette.muted).lineLimit(1)
+    }
+
+    private func lineageRow(parentID: String?, childIDs: [String]) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.triangle.branch").font(.system(size: 11)).foregroundStyle(palette.muted)
+            if let parentID, !parentID.isEmpty {
+                Text("Continued from").foregroundStyle(palette.muted)
+                Button(store.session(parentID)?.title ?? Format.shortID(parentID)) {
+                    window.open(session: parentID, view: .summary)
+                }
+                .buttonStyle(.plain).foregroundStyle(palette.accent)
+            }
+            if !childIDs.isEmpty {
+                if parentID != nil, parentID?.isEmpty == false { Text("·").foregroundStyle(palette.muted) }
+                Text("Continued in").foregroundStyle(palette.muted)
+                ForEach(childIDs, id: \.self) { cid in
+                    Button(store.session(cid)?.title ?? Format.shortID(cid)) {
+                        window.open(session: cid, view: .summary)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(palette.accent)
+                }
+            }
+        }
+        .font(.label(12)).lineLimit(1)
     }
 
     private func tagRow(_ note: Annotation) -> some View {

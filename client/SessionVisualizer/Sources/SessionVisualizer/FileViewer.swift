@@ -16,29 +16,65 @@ struct FilePane: View {
     @AppStorage(SettingsKey.fileOpener) private var chosen: String?
     var model: SessionModel
     var file: Relations.FileTouched
+    var sessionFile: Loadable<SessionFileView> = .loading
 
     private var opener: String { chosen ?? FileOpener.fallback }
     @State private var view: Loadable<FileView> = .loading
     @State private var styled: NSAttributedString?
+    @State private var snapshotStyled: NSAttributedString?
+
+    private var snapshots: [SessionFileView.Snapshot] {
+        if case .loaded(let sv) = sessionFile { return sv.snapshots }
+        return []
+    }
+
+    private var activeSnapshot: SessionFileView.Snapshot? {
+        guard let t = window.files.selectedTurn else { return nil }
+        return snapshots.first { $0.turn == t }
+    }
 
     var body: some View {
         Group {
-            switch view {
-            case .loading:
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .failed(let why):
-                message("questionmark.folder", why)
-            case .loaded(let now):
+            if let snap = activeSnapshot {
                 VStack(alignment: .leading, spacing: 10) {
-                    bar(now)
+                    snapshotBar(snap)
                     HStack(alignment: .top, spacing: 14) {
-                        content(now).frame(maxWidth: .infinity, maxHeight: .infinity)
-                        history(now).frame(width: 250)
+                        snapshotContent(snap).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if case .loaded(let now) = view {
+                            history(now).frame(width: 250)
+                        }
+                    }
+                }
+            } else {
+                switch view {
+                case .loading:
+                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                case .failed(let why):
+                    VStack(alignment: .leading, spacing: 10) {
+                        if !snapshots.isEmpty {
+                            HStack {
+                                Spacer()
+                                versionPicker
+                            }
+                            .controlSize(.small)
+                        }
+                        message("questionmark.folder", why)
+                    }
+                case .loaded(let now):
+                    VStack(alignment: .leading, spacing: 10) {
+                        bar(now)
+                        HStack(alignment: .top, spacing: 14) {
+                            content(now).frame(maxWidth: .infinity, maxHeight: .infinity)
+                            history(now).frame(width: 250)
+                        }
                     }
                 }
             }
         }
         .task(id: file.path + "\n" + model.doc.id) { await load() }
+        .task(id: "\(file.path)\n\(model.doc.id)\n\(window.files.selectedTurn ?? -1)\n\(snapshots.count)") {
+            await styleActiveSnapshot()
+        }
     }
 
     private func load() async {
@@ -58,15 +94,56 @@ struct FilePane: View {
         }
     }
 
+    private func styleActiveSnapshot() async {
+        snapshotStyled = nil
+        guard let snap = activeSnapshot, let text = snap.text, !text.isEmpty else { return }
+        let colors = CodeColors(palette)
+        let path = file.path
+        snapshotStyled = await Task.detached(priority: .userInitiated) {
+            Styled(text: Highlighter.attributed(text, path: path, colors: colors))
+        }.value.text
+    }
+
+    @ViewBuilder private var versionPicker: some View {
+        if !snapshots.isEmpty {
+            Picker("Version", selection: Binding(get: { window.files.selectedTurn }, set: { window.files.selectedTurn = $0 })) {
+                Text("Now on disk").tag(Int?.none)
+                ForEach(snapshots) { snap in
+                    Text("After turn \(snap.turn)").tag(Int?.some(snap.turn))
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
+    }
+
     private func bar(_ now: FileView) -> some View {
         HStack(spacing: 10) {
             Image(systemName: now.exists ? "doc.text" : "trash").foregroundStyle(now.exists ? palette.muted : palette.err)
             Text(FilePane.state(now)).font(.system(size: 12.5)).foregroundStyle(now.exists ? palette.ink2 : palette.err)
             Spacer(minLength: 8)
+            versionPicker
             if now.exists {
                 FileOpener.buttons(now.path, with: opener)
             }
             Button("Copy Path") { Exporter.copy(now.path) }
+        }
+        .controlSize(.small)
+    }
+
+    private func snapshotBar(_ snap: SessionFileView.Snapshot) -> some View {
+        let sourceLabel = snap.source.replacingOccurrences(of: "_", with: " ")
+        return HStack(spacing: 10) {
+            Image(systemName: "clock.arrow.circlepath").foregroundStyle(palette.accent)
+            Text(snap.exists
+                 ? "After turn \(snap.turn) · \(FilesContent.bytes(snap.bytes)) · \(sourceLabel)" + (snap.truncated == true ? " · first 2 MB" : "")
+                 : "After turn \(snap.turn) · did not exist yet (\(sourceLabel))")
+                .font(.system(size: 12.5)).foregroundStyle(palette.ink2)
+            Spacer(minLength: 8)
+            versionPicker
+            if let text = snap.text, !text.isEmpty {
+                Button("Copy Snapshot") { Exporter.copy(text) }
+            }
         }
         .controlSize(.small)
     }
@@ -91,7 +168,7 @@ struct FilePane: View {
             CodeView(text: styled ?? Highlighter.plain(text, colors: CodeColors(palette)), background: NSColor(palette.panel))
                 .clipShape(RoundedRectangle(cornerRadius: Metric.radius, style: .continuous))
         } else if now.reason == "deleted" {
-            message("trash", "Nothing to show: there is no file at that path now. What the session did to it is under Touches, and the sessions that touched it are on the right.")
+            message("trash", "Nothing to show on disk: there is no file at that path now. What the session did to it is under Touches" + (snapshots.isEmpty ? "" : " (or pick a reconstructed turn above)") + ", and the sessions that touched it are on the right.")
         } else if now.reason == "binary" {
             message("photo", "This is not a text file. Open it in an application that reads it.")
         } else if now.exists, now.reason == nil {
@@ -101,10 +178,28 @@ struct FilePane: View {
         }
     }
 
+    @ViewBuilder private func snapshotContent(_ snap: SessionFileView.Snapshot) -> some View {
+        if !snap.exists {
+            message("doc.badge.plus", "The file did not exist yet at this point in the session.")
+        } else if let text = snap.text, !text.isEmpty {
+            CodeView(text: snapshotStyled ?? Highlighter.plain(text, colors: CodeColors(palette)), background: NSColor(palette.panel))
+                .clipShape(RoundedRectangle(cornerRadius: Metric.radius, style: .continuous))
+        } else {
+            message("doc", "The file was empty after turn \(snap.turn).")
+        }
+    }
+
     private func message(_ symbol: String, _ text: String) -> some View {
         VStack(spacing: 8) {
             Image(systemName: symbol).font(.system(size: 22)).foregroundStyle(palette.muted2)
             Text(text).font(.system(size: 12.5)).foregroundStyle(palette.muted).multilineTextAlignment(.center).frame(maxWidth: 420)
+            if window.files.selectedTurn == nil, let last = snapshots.last {
+                Button("View Reconstructed After Turn \(last.turn)") {
+                    window.files.selectedTurn = last.turn
+                }
+                .controlSize(.small)
+                .padding(.top, 4)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.panel, in: RoundedRectangle(cornerRadius: Metric.radius, style: .continuous))
@@ -124,7 +219,7 @@ struct FilePane: View {
                     }
                 }
             }
-            Text("A write is counted when an edit tool wrote the file or a shell command redirected into it; a script that wrote it counts as a read.")
+            Text("A write is counted when an edit tool wrote the file, a shell command redirected into it, or an inline script wrote it.")
                 .font(.system(size: 11)).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
         }
     }

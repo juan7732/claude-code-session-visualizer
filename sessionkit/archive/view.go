@@ -42,6 +42,8 @@ func (a *Archive) ListWithHarness(rep *catalog.Report, project, harness string, 
 	if !ValidHarness(harness) {
 		return nil, fmt.Errorf("unknown harness %q (one of: claude, antigravity)", harness)
 	}
+	forgotten := a.ForgottenSet()
+	rep = rep.Without(forgotten)
 	match := func(slug string) bool {
 		return project == "" || strings.Contains(strings.ToLower(slug), strings.ToLower(project))
 	}
@@ -85,7 +87,7 @@ func (a *Archive) ListWithHarness(rep *catalog.Report, project, harness string, 
 		return nil, err
 	}
 	for _, r := range archived {
-		if !r.Archived() || onDisk[r.ID] || !match(r.Project) || !matchHarness(r.Harness) {
+		if !r.Archived() || forgotten[r.ID] || onDisk[r.ID] || !match(r.Project) || !matchHarness(r.Harness) {
 			continue
 		}
 		var sum stats.Summary
@@ -112,6 +114,19 @@ func (a *Archive) ListWithHarness(rep *catalog.Report, project, harness string, 
 		rows = append(rows, ListRow{Summary: sum, ArchivedOnly: true})
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].LastAt.After(rows[j].LastAt) })
+	// Cross-link ChildSessionIDs across every known session whose ParentSessionID names another (#6).
+	childrenOf := map[string][]string{}
+	for _, row := range rows {
+		if row.ParentSessionID != "" {
+			childrenOf[row.ParentSessionID] = append(childrenOf[row.ParentSessionID], row.ID)
+		}
+	}
+	for i := range rows {
+		if kids := childrenOf[rows[i].ID]; len(kids) > 0 {
+			sort.Strings(kids)
+			rows[i].ChildSessionIDs = kids
+		}
+	}
 	if limit > 0 && len(rows) > limit {
 		rows = rows[:limit]
 	}
@@ -131,6 +146,7 @@ type Pending struct {
 // the index: a session counts as behind when its fingerprint is not the one
 // its copy was made from.
 func (a *Archive) Pending(rep *catalog.Report) (Pending, error) {
+	rep = a.FilterCatalog(rep)
 	rows, err := a.Store.Sessions()
 	if err != nil {
 		return Pending{}, err
@@ -228,6 +244,7 @@ func (a *Archive) loadSource(l catalog.Located, onlyIfHeld bool) (Resolved, erro
 		if err != nil {
 			return Resolved{}, err
 		}
+		s.ChildSessionIDs = a.ChildSessionIDs(s.ID)
 		s.ApplyPricing(pt)
 		return Resolved{Session: s, Project: l.Project.Slug, Pricing: pt}, nil
 	}
@@ -241,6 +258,8 @@ func (a *Archive) loadSource(l catalog.Located, onlyIfHeld bool) (Resolved, erro
 // Code's directory first, then the archive. With EnableCache the session may
 // be one that other callers hold too: treat it as read-only.
 func (a *Archive) Resolve(rep *catalog.Report, query string) (Resolved, error) {
+	forgotten := a.ForgottenSet()
+	rep = rep.Without(forgotten)
 	l, err := rep.Find(query)
 	if err == nil {
 		return a.loadSource(l, false)
@@ -254,7 +273,7 @@ func (a *Archive) Resolve(rep *catalog.Report, query string) (Resolved, error) {
 	}
 	var archived []store.SessionRow
 	for _, r := range rows {
-		if r.Archived() {
+		if r.Archived() && !forgotten[r.ID] {
 			archived = append(archived, r)
 		}
 	}
@@ -269,6 +288,7 @@ func (a *Archive) Resolve(rep *catalog.Report, query string) (Resolved, error) {
 			if err != nil {
 				return Resolved{}, err
 			}
+			s.ChildSessionIDs = a.ChildSessionIDs(s.ID)
 			res := Resolved{Session: s, Project: row.Project, ArchivedOnly: true, Pricing: pt}
 			if _, statErr := os.Stat(row.SourcePath); statErr == nil {
 				res.Note = row.SourcePath + " exists on disk but was not found by catalog; showing the archived copy"
@@ -298,6 +318,34 @@ type SessionDoc struct {
 func Document(r Resolved) SessionDoc {
 	return SessionDoc{Session: r.Session, Project: r.Project, ArchivedOnly: r.ArchivedOnly,
 		Summary: stats.Compute(r.Session, r.Project, stats.Options{Context: true, Pricing: r.Pricing})}
+}
+
+// ChildSessionIDs returns sorted IDs of sessions whose ParentSessionID equals id.
+func (a *Archive) ChildSessionIDs(id string) []string {
+	if a == nil || id == "" {
+		return nil
+	}
+	forgotten := a.ForgottenSet()
+	rows, err := a.Store.Sessions()
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var kids []string
+	for _, r := range rows {
+		if forgotten[r.ID] || !strings.Contains(string(r.Summary), id) {
+			continue
+		}
+		var aux struct {
+			Parent string `json:"parent_session_id"`
+		}
+		if json.Unmarshal(r.Summary, &aux) == nil && aux.Parent == id && !seen[r.ID] {
+			seen[r.ID] = true
+			kids = append(kids, r.ID)
+		}
+	}
+	sort.Strings(kids)
+	return kids
 }
 
 // Known says what the index holds of a session that names it: its title and

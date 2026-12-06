@@ -137,10 +137,13 @@ public struct SessionSummary: Codable, Sendable, Equatable, Identifiable {
     public var partial: Bool?
     public var battleId: String?
     public var winningConversationId: String?
+    public var parentSessionId: String?
+    public var childSessionIds: [String]?
 
     public var prompts: Int
     public var turns: Int
     public var systemTurns: Int
+    public var inferredTurns: Int?
     public var rewoundTurns: Int?
     public var rewoundActions: Int?
     /// API requests: the session's actions, subagents included.
@@ -201,9 +204,12 @@ public struct SessionSummary: Codable, Sendable, Equatable, Identifiable {
         case partial
         case battleId = "battle_id"
         case winningConversationId = "winning_conversation_id"
+        case parentSessionId = "parent_session_id"
+        case childSessionIds = "child_session_ids"
         case prompts
         case turns
         case systemTurns = "system_turns"
+        case inferredTurns = "inferred_turns"
         case rewoundTurns = "rewound_turns"
         case rewoundActions = "rewound_actions"
         case requests
@@ -859,5 +865,113 @@ public struct ArtifactContent: Codable, Sendable, Equatable {
         case lastTurn = "last_turn"
         case lastAction = "last_action"
         case updatedAt = "updated_at"
+    }
+}
+
+/// Answer of `DELETE /v0/sessions/{id}` (`skit forget`).
+public struct ForgetResult: Codable, Sendable, Equatable {
+    public var id: String
+    public var harness: String?
+    public var project: String?
+    public var title: String?
+    public var removedFiles: Int
+    public var removedBytes: Int64
+    public var removedIndex: Bool
+    public var prunedVectors: Int
+    public var removedAnnotation: Bool
+    public var sourceExists: Bool
+    public var forgotten: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id, harness, project, title, forgotten
+        case removedFiles = "removed_files"
+        case removedBytes = "removed_bytes"
+        case removedIndex = "removed_index"
+        case prunedVectors = "pruned_vectors"
+        case removedAnnotation = "removed_annotation"
+        case sourceExists = "source_exists"
+    }
+}
+
+/// One `attachment` record injected between actions: `GET /v0/sessions/{id}/attachments`.
+public struct SessionAttachment: Codable, Sendable, Equatable, Identifiable {
+    public var index: Int
+    public var turn: Int
+    public var action: Int
+    public var at: Date
+    public var kind: String
+    public var role: String?
+    public var filename: String?
+    public var chars: Int
+    public var text: String
+    public var truncated: Bool?
+
+    public var id: Int { index }
+
+    public init(index: Int, turn: Int, action: Int, at: Date, kind: String, role: String? = nil, filename: String? = nil, chars: Int, text: String, truncated: Bool? = nil) {
+        self.index = index
+        self.turn = turn
+        self.action = action
+        self.at = at
+        self.kind = kind
+        self.role = role
+        self.filename = filename
+        self.chars = chars
+        self.text = text
+        self.truncated = truncated
+    }
+}
+
+/// Reconstructed per-turn snapshots and per-write unified diffs for one file in a session:
+/// `GET /v0/sessions/{id}/file?path=&turn=` (`skit file --session <id> --turn N --diff`).
+public struct SessionFileView: Codable, Sendable, Equatable {
+    public var session: String
+    public var path: String
+    public var asked: String?
+    public var raw: String
+    public var turn: Int?
+    @EmptyWhenNull public var snapshots: [Snapshot]
+    @EmptyWhenNull public var touches: [TouchDiff]
+    public var atTurn: Snapshot?
+
+    enum CodingKeys: String, CodingKey {
+        case session, path, asked, raw, turn, snapshots, touches
+        case atTurn = "at_turn"
+    }
+
+    public struct Snapshot: Codable, Sendable, Equatable, Identifiable {
+        public var turn: Int
+        public var action: Int
+        public var source: String
+        public var exists: Bool
+        public var bytes: Int
+        public var text: String?
+        public var truncated: Bool?
+
+        public var id: Int { turn }
+    }
+
+    public struct TouchDiff: Codable, Sendable, Equatable, Identifiable {
+        public var toolId: String
+        public var action: Int
+        public var turn: Int
+        public var at: Date
+        public var mode: String
+        public var tool: String
+        public var source: String?
+        public var linesAdded: Int?
+        public var linesRemoved: Int?
+        public var diff: String?
+        public var hasSnapshot: Bool?
+
+        public var id: String { toolId }
+
+        enum CodingKeys: String, CodingKey {
+            case action, turn, at, mode, tool, source, diff
+            case toolId = "tool_id"
+            case linesAdded = "lines_added"
+            case linesRemoved = "lines_removed"
+            case hasSnapshot = "has_snapshot"
+        }
     }
 }

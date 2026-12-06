@@ -25,12 +25,17 @@ type Record struct {
 	LogicalParentUUID string `json:"logicalParentUuid"`
 	IsSidechain       bool   `json:"isSidechain"`
 	SessionID         string `json:"sessionId"`
-	AgentID           string `json:"agentId"`
-	Cwd               string `json:"cwd"`
-	GitBranch         string `json:"gitBranch"`
-	Version           string `json:"version"`
-	Entrypoint        string `json:"entrypoint"`
-	Slug              string `json:"slug"`
+	ParentSessionID   string `json:"parentSessionId"`
+	ResumedFromID     string `json:"resumedFromSessionId"`
+	ForkedFrom        *struct {
+		SessionID string `json:"sessionId"`
+	} `json:"forkedFrom"`
+	AgentID    string `json:"agentId"`
+	Cwd        string `json:"cwd"`
+	GitBranch  string `json:"gitBranch"`
+	Version    string `json:"version"`
+	Entrypoint string `json:"entrypoint"`
+	Slug       string `json:"slug"`
 
 	// assistant
 	RequestID         string          `json:"requestId"`

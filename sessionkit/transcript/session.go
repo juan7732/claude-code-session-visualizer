@@ -55,12 +55,19 @@ type Session struct {
 	PRLinks     []PRLink      `json:"pr_links,omitempty"`
 	Cost        *CostState    `json:"cost,omitempty"`
 	// OwnerAccount and OwnerOrg come from the session-owner record.
-	OwnerAccount          string          `json:"owner_account,omitempty"`
-	OwnerOrg              string          `json:"owner_org,omitempty"`
-	BattleID              string          `json:"battle_id,omitempty"`
-	WinningConversationID string          `json:"winning_conversation_id,omitempty"`
-	BrainDir              string          `json:"-"`
-	SwarmPlanRaw          json.RawMessage `json:"-"`
+	OwnerAccount          string `json:"owner_account,omitempty"`
+	OwnerOrg              string `json:"owner_org,omitempty"`
+	BattleID              string `json:"battle_id,omitempty"`
+	WinningConversationID string `json:"winning_conversation_id,omitempty"`
+	// ParentSessionID is the session this transcript resumed or forked from;
+	// ChildSessionIDs are sessions that resumed or forked from this one (#6).
+	ParentSessionID string          `json:"parent_session_id,omitempty"`
+	ChildSessionIDs []string        `json:"child_session_ids,omitempty"`
+	BrainDir        string          `json:"-"`
+	SwarmPlanRaw    json.RawMessage `json:"-"`
+
+	sessionIDsSeen   []string `json:"-"`
+	explicitParentID string   `json:"-"`
 
 	// Chain is the main line of the conversation, root to tip, as uuids.
 	Chain []string `json:"-"`
@@ -184,6 +191,10 @@ type Turn struct {
 	// Rewound is true when the whole turn sits on a branch the conversation
 	// left: its prompt was rewound, or (with no prompt) every action was.
 	Rewound bool `json:"rewound,omitempty"`
+	// Inferred is true when the turn opened before any prompt in this file (a
+	// resumed session whose earlier prompts live in an earlier transcript), cut
+	// from missing-parent links, end_turn stops, or idle gaps (#6).
+	Inferred bool `json:"inferred,omitempty"`
 }
 
 // Duration is the agent turn's wall time: from the prompt to the last action or tool result.
@@ -314,8 +325,9 @@ type Totals struct {
 	Images           int `json:"images"`
 	Compactions      int `json:"compactions"`
 	APIErrors        int `json:"api_errors"`
-	Turns            int `json:"turns"`        // agent turns answering a human prompt
-	SystemTurns      int `json:"system_turns"` // agent turns started by something else (task notifications…)
+	Turns            int `json:"turns"`                    // agent turns answering a human prompt
+	SystemTurns      int `json:"system_turns"`             // agent turns started by something else (task notifications…)
+	InferredTurns    int `json:"inferred_turns,omitempty"` // of SystemTurns, pre-resume turns inferred without an explicit prompt record
 	// Rewound turns and actions sit on branches the conversation left. Every
 	// other count and Usage include them: the work was done and paid for.
 	RewoundTurns    int            `json:"rewound_turns"`
@@ -369,7 +381,7 @@ func Load(path string) (*Session, error) {
 	}
 	s.Path = path
 	if id := fileSessionID(path); id != "" {
-		s.ID = id
+		s.SetCanonicalID(id)
 	}
 	if s.Harness != HarnessAntigravity {
 		if err := s.loadSubagents(filepath.Join(filepath.Dir(path), s.ID, "subagents")); err != nil {
@@ -377,6 +389,25 @@ func Load(path string) (*Session, error) {
 		}
 	}
 	return s, nil
+}
+
+// SetCanonicalID sets s.ID from its authoritative filename or catalog entry and
+// updates ParentSessionID from any earlier sessionId recorded inside the file (#6, #11).
+func (s *Session) SetCanonicalID(id string) {
+	if id == "" {
+		return
+	}
+	s.ID = id
+	if s.explicitParentID != "" && s.explicitParentID != id {
+		s.ParentSessionID = s.explicitParentID
+		return
+	}
+	s.ParentSessionID = ""
+	for _, seen := range s.sessionIDsSeen {
+		if seen != "" && seen != id {
+			s.ParentSessionID = seen
+		}
+	}
 }
 
 // fileSessionID extracts the canonical session ID from a transcript file path,

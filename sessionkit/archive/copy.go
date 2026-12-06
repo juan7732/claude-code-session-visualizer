@@ -442,6 +442,58 @@ func copyFile(src, dst string) error {
 	return os.Rename(tmp, dst)
 }
 
+const maxFileHistoryBackupBytes = 8 << 20
+
+// claudeFileHistoryDir locates <claudeDir>/file-history/<sessionID> from a
+// transcript path under <claudeDir>/projects/<slug>/<sessionID>.jsonl.
+func claudeFileHistoryDir(transcriptPath, sessionID string) string {
+	if transcriptPath == "" || sessionID == "" {
+		return ""
+	}
+	projDir := filepath.Dir(transcriptPath)
+	projectsDir := filepath.Dir(projDir)
+	if filepath.Base(projectsDir) != "projects" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(projectsDir), "file-history", sessionID)
+}
+
+// copyFileHistory mirrors Claude Code's pre-edit checkpoint backups
+// (<claude>/file-history/<id>/<hash>@vN) into <companionDst>/file-history/
+// so per-turn file snapshots survive Claude Code's retention sweep (#5).
+func (a *Archive) copyFileHistory(transcriptPath, sessionID, dst string) ([]string, error) {
+	srcDir := claudeFileHistoryDir(transcriptPath, sessionID)
+	if srcDir == "" {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(srcDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var kept []string
+	for _, e := range entries {
+		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		srcFile := filepath.Join(srcDir, e.Name())
+		st, serr := os.Lstat(srcFile)
+		if serr != nil || !st.Mode().IsRegular() || st.Size() > maxFileHistoryBackupBytes {
+			continue
+		}
+		k, cerr := copyPreservingLarger(srcFile, filepath.Join(dst, e.Name()))
+		if k != "" {
+			kept = append(kept, k)
+		}
+		if cerr != nil {
+			return kept, cerr
+		}
+	}
+	return kept, nil
+}
+
 type antigravityArchiveMeta struct {
 	Title                 string   `json:"title,omitempty"`
 	Cwd                   string   `json:"cwd,omitempty"`

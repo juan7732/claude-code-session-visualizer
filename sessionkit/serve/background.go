@@ -64,7 +64,7 @@ func (s *Server) Sweep() (changed, failed int) {
 		case err != nil:
 			failed++
 			s.Logf("sweep: %s: %v", l.File.ID, err)
-		case res.Action != "unchanged":
+		case res.Action != "unchanged" && res.Action != "forgotten":
 			changed++
 			s.Logf("sweep: %s %s (%d records)", res.Action, short(res.ID), res.Records)
 		}

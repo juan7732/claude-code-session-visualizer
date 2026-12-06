@@ -36,8 +36,10 @@ const SchemaVersion = 10
 // snake_case summary fields, and pricing-table API-equivalent costs (2026-12-05);
 // 11 adds Antigravity discovery, CHECKPOINT compaction pricing, and normalized
 // Antigravity tool relations and primitives; 12 adds Antigravity brain
-// artifacts, ArtifactMetadata summaries, and Battle Mode metadata (2026-12-05).
-const IndexedVersion = 12
+// artifacts, ArtifactMetadata summaries, and Battle Mode metadata (2026-12-05);
+// 13 adds inferred resumed-session turn boundaries, parent/child session
+// lineage (#6), and file-touch segment search (#5).
+const IndexedVersion = 13
 
 // Store is an open index.
 type Store struct {

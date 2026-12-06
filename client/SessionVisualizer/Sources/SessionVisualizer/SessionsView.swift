@@ -214,6 +214,7 @@ private struct SessionRow: View {
             Divider()
             Button(note.pinned ? "Unpin" : "Pin") { Task { await store.togglePin(session.id) } }
             Button("Archive Now") { Task { await store.archiveNow(session.id) } }
+            Button("Forget from Archive…", role: .destructive) { window.forgetCandidateID = session.id }
             Divider()
             Button("Copy Session ID") { Exporter.copy(session.id) }
         }
