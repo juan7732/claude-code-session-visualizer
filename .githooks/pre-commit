@@ -8,7 +8,7 @@ staged=$(git diff --cached --name-only --diff-filter=ACM)
 # A key or a token in an added line. The shapes are the real ones (length
 # included), so a test's "sk-ant-SECRET" placeholder does not trip it.
 leaks=$(git diff --cached -U0 --diff-filter=ACM | grep -E '^\+[^+]' | grep -E \
-  'sk-ant-[a-z0-9]+-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY' || true)
+  'sk-ant-[a-z0-9]+-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY' || true)
 if [ -n "$leaks" ]; then
   echo "pre-commit: this looks like a key or a token in a staged line:" >&2
   printf '%s\n' "$leaks" | cut -c1-80 >&2

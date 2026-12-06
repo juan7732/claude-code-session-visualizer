@@ -144,11 +144,12 @@ func Meaning(ctx context.Context, st *store.Store, e QueryEmbedder, query string
 	if err != nil {
 		return nil, err
 	}
-	// toolResultRankDiscount keeps human prompts and assistant replies ahead of a
-	// later session that merely Read a markdown doc on the same topic, while still
-	// letting prose tool outputs (--help, read docs) surface when no conversation
-	// turn says it directly (#4).
 	const toolResultRankDiscount = 0.035
+
+	minCos := opt.MinCosine
+	if minCos == 0 {
+		minCos = DefaultMinCosine
+	}
 
 	type piece struct {
 		segment    int64
@@ -157,10 +158,37 @@ func Meaning(ctx context.Context, st *store.Store, e QueryEmbedder, query string
 		rank       float64
 		toolResult bool
 	}
-	best := map[int64]piece{}
+
+	// all.rows is ordered by (c.segment, c.ord), so each segment's chunks are
+	// contiguous: track the best piece per segment in stack registers rather
+	// than allocating a map across tens of thousands of segments.
+	canPreGate := !opt.NoGate && opt.MinZ <= 0
+	var candidates []piece
+	if canPreGate {
+		candidates = make([]piece, 0, 64)
+	} else {
+		candidates = make([]piece, 0, min(len(all.segs), max(64, opt.Limit*4)))
+	}
+
+	flushBest := func(b piece) {
+		if canPreGate {
+			floor := minCos
+			if b.toolResult && opt.MinCosine == 0 {
+				floor = minCos + 0.015
+			}
+			if b.cos < floor {
+				return
+			}
+		}
+		candidates = append(candidates, b)
+	}
+
 	n := len(all.rows)
 	var sum, sumSq float64
 	wanted, isToolRes, lastInfo := false, false, int32(-1)
+	hasCur := false
+	var curBest piece
+
 	for i, r := range all.rows {
 		cos := float64(embed.DotPacked(qvec, all.vec(i)))
 		if r.info != lastInfo {
@@ -180,11 +208,20 @@ func Meaning(ctx context.Context, st *store.Store, e QueryEmbedder, query string
 		if isToolRes {
 			rank -= toolResultRankDiscount
 		}
-		if b, ok := best[r.segment]; !ok || rank > b.rank {
-			best[r.segment] = piece{segment: r.segment, start: int(r.start), len: int(r.len), cos: cos, rank: rank, toolResult: isToolRes}
+		if !hasCur {
+			hasCur = true
+			curBest = piece{segment: r.segment, start: int(r.start), len: int(r.len), cos: cos, rank: rank, toolResult: isToolRes}
+		} else if r.segment != curBest.segment {
+			flushBest(curBest)
+			curBest = piece{segment: r.segment, start: int(r.start), len: int(r.len), cos: cos, rank: rank, toolResult: isToolRes}
+		} else if rank > curBest.rank {
+			curBest = piece{segment: r.segment, start: int(r.start), len: int(r.len), cos: cos, rank: rank, toolResult: isToolRes}
 		}
 	}
-	if len(best) == 0 {
+	if hasCur {
+		flushBest(curBest)
+	}
+	if len(candidates) == 0 {
 		return nil, nil
 	}
 	var mean, std float64
@@ -192,25 +229,23 @@ func Meaning(ctx context.Context, st *store.Store, e QueryEmbedder, query string
 		mean = sum / float64(n)
 		std = math.Sqrt(math.Max(sumSq/float64(n)-mean*mean, 0))
 	}
-
-	minCos := opt.MinCosine
-	if minCos == 0 {
-		minCos = DefaultMinCosine
-	}
 	zOf := func(cos float64) float64 {
 		if std == 0 {
 			return 0
 		}
 		return (cos - mean) / std
 	}
-	ranked := make([]piece, 0, len(best))
-	for _, p := range best {
-		floor := minCos
-		if p.toolResult && opt.MinCosine == 0 {
-			floor = minCos + 0.015
-		}
-		if opt.NoGate || p.cos >= floor || (opt.MinZ > 0 && zOf(p.cos) >= opt.MinZ) {
-			ranked = append(ranked, p)
+	ranked := candidates
+	if !canPreGate && !opt.NoGate {
+		ranked = candidates[:0]
+		for _, p := range candidates {
+			floor := minCos
+			if p.toolResult && opt.MinCosine == 0 {
+				floor = minCos + 0.015
+			}
+			if p.cos >= floor || (opt.MinZ > 0 && zOf(p.cos) >= opt.MinZ) {
+				ranked = append(ranked, p)
+			}
 		}
 	}
 	sort.Slice(ranked, func(i, j int) bool {

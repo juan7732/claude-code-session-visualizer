@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -41,8 +42,12 @@ of an object that also names the session, the format and the turn.`,
 			if err := export.Markdown(&text, r.Session, opt); err != nil {
 				return err
 			}
+			secrets := export.DetectSecrets(text.String())
+			if len(secrets) > 0 && !jsonWanted(cmd) {
+				fmt.Fprintf(cmd.ErrOrStderr(), "skit: warning: exported text contains possible credentials (%s); review before sharing\n", strings.Join(secrets, ", "))
+			}
 			if jsonWanted(cmd) {
-				return writeJSON(cmd.OutOrStdout(), ExportDoc{Session: r.Session.ID, Format: format, Turn: opt.Turn, Text: text.String()})
+				return writeJSON(cmd.OutOrStdout(), ExportDoc{Session: r.Session.ID, Format: format, Turn: opt.Turn, Text: text.String(), SecretWarnings: secrets})
 			}
 			if out != "" {
 				return os.WriteFile(out, text.Bytes(), 0o644)
@@ -60,8 +65,9 @@ of an object that also names the session, the format and the turn.`,
 
 // ExportDoc is `skit export --json`.
 type ExportDoc struct {
-	Session string `json:"session"`
-	Format  string `json:"format"`
-	Turn    *int   `json:"turn,omitempty"`
-	Text    string `json:"text"`
+	Session        string   `json:"session"`
+	Format         string   `json:"format"`
+	Turn           *int     `json:"turn,omitempty"`
+	Text           string   `json:"text"`
+	SecretWarnings []string `json:"secret_warnings,omitempty"`
 }

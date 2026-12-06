@@ -293,6 +293,14 @@ type Piece struct {
 	Kind       string
 }
 
+// PieceCount returns an upper-bound count of chunks so callers reading all
+// pieces into memory can pre-size their slices once without a join scan.
+func (s *Store) PieceCount(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM chunks`).Scan(&n)
+	return n, err
+}
+
 // EachPiece calls fn for every chunk that has a vector, segment by segment.
 func (s *Store) EachPiece(ctx context.Context, fn func(Piece) error) error {
 	rows, err := s.db.QueryContext(ctx, `SELECT c.segment, c.start, c.len, v.vec, g.session, s.harness, s.project, g.kind
@@ -302,11 +310,13 @@ func (s *Store) EachPiece(ctx context.Context, fn func(Piece) error) error {
 		return err
 	}
 	defer rows.Close()
+	var rawVec sql.RawBytes
 	for rows.Next() {
 		var p Piece
-		if err := rows.Scan(&p.Segment, &p.Start, &p.Len, &p.Vec, &p.Session, &p.Harness, &p.Project, &p.Kind); err != nil {
+		if err := rows.Scan(&p.Segment, &p.Start, &p.Len, &rawVec, &p.Session, &p.Harness, &p.Project, &p.Kind); err != nil {
 			return err
 		}
+		p.Vec = []byte(rawVec)
 		if err := fn(p); err != nil {
 			return err
 		}

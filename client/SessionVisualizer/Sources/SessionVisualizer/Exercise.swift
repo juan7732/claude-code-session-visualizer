@@ -26,9 +26,27 @@ enum Exercise {
             for _ in 0..<100 where store.overviews[""] == nil || store.overviews[""] == .loading { try? await Task.sleep(for: .milliseconds(100)) }
         } else if what == "claude" {
             // claude:<tab>, e.g. claude:flags, the longest list.
+            window.claude.harness = "claude"
             window.claude.tab = ClaudeTab(rawValue: id) ?? .experiments
             window.page = .claude
             for _ in 0..<100 where store.claude == nil || store.claude == .loading { try? await Task.sleep(for: .milliseconds(100)) }
+        } else if what == "antigravity" {
+            // antigravity:<tab>, e.g. antigravity:daemons, plugins, mcp, projects, instructions.
+            window.claude.harness = "antigravity"
+            window.claude.agTab = AntigravityTab(rawValue: id) ?? .daemons
+            window.page = .claude
+            for _ in 0..<100 where store.antigravity == nil || store.antigravity == .loading { try? await Task.sleep(for: .milliseconds(100)) }
+        } else if what == "artifacts" {
+            // artifacts:<kind>, e.g. artifacts:all or artifacts:markdown; steps through deliverables.
+            window.artifacts.kind = (id == "all") ? "" : id
+            window.page = .artifacts
+            for _ in 0..<100 where store.artifactsGallery == nil || store.artifactsGallery == .loading { try? await Task.sleep(for: .milliseconds(100)) }
+            if case .loaded(let list) = store.artifactsGallery {
+                for item in list.prefix(8) {
+                    window.artifacts.selected = item.id
+                    try? await Task.sleep(for: .milliseconds(220))
+                }
+            }
         } else if what == "primitives" {
             // primitives:<kind>, e.g. primitives:memory, the longest list; each item is opened in turn.
             window.primitives.kind = id.isEmpty ? "skill" : id

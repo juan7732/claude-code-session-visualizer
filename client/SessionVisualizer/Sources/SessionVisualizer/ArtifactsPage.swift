@@ -186,7 +186,8 @@ struct ArtifactReader: View {
     /// Non-nil when shown inside a session's own `FilesView`.
     var inSessionModel: SessionModel?
     @State private var loaded: Loadable<ArtifactContent> = .loading
-    @State private var imageData: Data?
+    @State private var parsedBlocks: [MarkdownBlock] = []
+    @State private var previewImage: NSImage?
     @State private var showRaw = false
 
     var body: some View {
@@ -214,10 +215,21 @@ struct ArtifactReader: View {
         }
         .task(id: item.id) {
             loaded = .loading
-            imageData = nil
-            loaded = await store.readArtifact(session: item.session, name: item.name)
+            parsedBlocks = []
+            previewImage = nil
+            let fetched = await store.readArtifact(session: item.session, name: item.name)
+            if case .loaded(let doc) = fetched, item.kind == "markdown", let text = doc.text {
+                parsedBlocks = await Task.detached(priority: .userInitiated) {
+                    MarkdownBlock.parse(text)
+                }.value
+            }
+            loaded = fetched
             if item.kind == "image" {
-                imageData = await store.readArtifactData(session: item.session, name: item.name)
+                if let data = await store.readArtifactData(session: item.session, name: item.name) {
+                    previewImage = await Task.detached(priority: .userInitiated) {
+                        NSImage(data: data)
+                    }.value
+                }
             }
         }
     }
@@ -274,8 +286,8 @@ struct ArtifactReader: View {
                 Text("This deliverable is no longer on disk (\(doc.reason ?? "missing")).")
                     .font(.system(size: 12.5)).foregroundStyle(palette.muted)
             } else if item.kind == "image" {
-                if let imageData, let nsImage = NSImage(data: imageData) {
-                    Image(nsImage: nsImage)
+                if let previewImage {
+                    Image(nsImage: previewImage)
                         .resizable()
                         .scaledToFit()
                         .frame(maxWidth: 860, maxHeight: 640)
@@ -288,7 +300,7 @@ struct ArtifactReader: View {
                 }
             } else if let text = doc.text {
                 if item.kind == "markdown", !showRaw {
-                    MarkdownText(blocks: MarkdownBlock.parse(text), query: "")
+                    MarkdownText(blocks: parsedBlocks, query: "")
                         .padding(16)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background { Panel(shadow: palette.shadow.opacity(0.5), radius: 9, y: 5) }

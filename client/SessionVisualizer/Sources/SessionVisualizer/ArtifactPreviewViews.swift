@@ -585,11 +585,16 @@ nonisolated enum MermaidParser {
 /// Interactive native Mermaid diagram card with `Diagram | Source` toggle.
 struct MermaidDiagramView: View {
     @Environment(\.palette) private var palette
-    var source: String
+    let source: String
+    private let parsed: MermaidDiagram
     @State private var showSource = false
 
+    init(source: String) {
+        self.source = source
+        self.parsed = MermaidParser.parse(source)
+    }
+
     var body: some View {
-        let parsed = MermaidParser.parse(source)
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "point.3.connected.trianglepath.dotted")
@@ -625,15 +630,21 @@ struct MermaidDiagramView: View {
 
 private struct MermaidGraphCanvas: View {
     @Environment(\.palette) private var palette
-    var graph: MermaidGraph
+    let graph: MermaidGraph
+    private let laid: Layout
 
-    private struct Layout {
+    fileprivate struct Layout {
         var size: CGSize
         var rects: [String: CGRect]
         var subgraphRects: [(title: String, rect: CGRect)]
     }
 
-    private var layout: Layout {
+    init(graph: MermaidGraph) {
+        self.graph = graph
+        self.laid = Self.computeLayout(for: graph)
+    }
+
+    private static func computeLayout(for graph: MermaidGraph) -> Layout {
         let horizontal = graph.direction == .lr || graph.direction == .rl
         let reversed = graph.direction == .bt || graph.direction == .rl
 
@@ -736,7 +747,6 @@ private struct MermaidGraphCanvas: View {
     }
 
     var body: some View {
-        let laid = layout
         let horizontal = graph.direction == .lr || graph.direction == .rl
         ScrollView([.horizontal, .vertical], showsIndicators: true) {
             Canvas { ctx, _ in

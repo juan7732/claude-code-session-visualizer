@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -293,11 +294,15 @@ func (s *Session) Relations() *Relations {
 	// background tasks: launch, then every later call that names the task
 	taskAt := map[string]int{}
 	for i, c := range s.ToolCalls {
-		res := c.ResultText()
-		m := backgroundID.FindStringSubmatch(res)
+		isShell := c.Name == "Bash" || c.Name == "run_command"
 		bgID := ""
-		if m != nil {
-			bgID = firstNonEmpty(m[1], m[2], m[3])
+		if isShell {
+			res := c.ResultText()
+			if strings.Contains(res, "background") || strings.Contains(res, "Background") || strings.Contains(res, ".system_generated/tasks/") {
+				if m := backgroundID.FindStringSubmatch(res); m != nil {
+					bgID = firstNonEmpty(m[1], m[2], m[3])
+				}
+			}
 		}
 		isAGBg := c.Name == "run_command" && (inputs[i].IsDaemon || bgID != "")
 		if bgID == "" && !inputs[i].RunInBackground && !isAGBg {
@@ -314,24 +319,27 @@ func (s *Session) Relations() *Relations {
 		taskAt[id] = len(rel.Tasks)
 		rel.Tasks = append(rel.Tasks, Task{ID: id, Label: label, Launch: c.ref(), Pickups: []CallRef{}})
 	}
-	for i, c := range s.ToolCalls {
-		raw := string(c.Input)
-		tid := inputs[i].taskID()
-		tact := inputs[i].taskAction()
-		for id, ti := range taskAt {
-			t := &rel.Tasks[ti]
-			if c.ID == t.Launch.ToolID || c.At.Before(t.Launch.At) {
-				continue
-			}
-			switch {
-			case (c.Name == "TaskStop" && tid == id) || (c.Name == "manage_task" && tact == "kill" && tid == id):
-				r := c.ref()
-				t.Stop = &r
-			case (c.Name == "TaskOutput" && tid == id) ||
-				(c.Name == "manage_task" && (tact == "status" || tact == "send_input") && tid == id) ||
-				strings.Contains(raw, "/"+id+".") || strings.Contains(raw, id+".output") || strings.Contains(raw, "/"+id+".log"):
-				t.Pickups = append(t.Pickups, c.ref())
-				t.Output = c.ResultText()
+	if len(taskAt) > 0 {
+		for i, c := range s.ToolCalls {
+			tid := inputs[i].taskID()
+			tact := inputs[i].taskAction()
+			for id, ti := range taskAt {
+				t := &rel.Tasks[ti]
+				if c.ID == t.Launch.ToolID || c.At.Before(t.Launch.At) {
+					continue
+				}
+				switch {
+				case (c.Name == "TaskStop" && tid == id) || (c.Name == "manage_task" && tact == "kill" && tid == id):
+					r := c.ref()
+					t.Stop = &r
+				case (c.Name == "TaskOutput" && tid == id) ||
+					(c.Name == "manage_task" && (tact == "status" || tact == "send_input") && tid == id) ||
+					bytes.Contains(c.Input, []byte("/"+id+".")) ||
+					bytes.Contains(c.Input, []byte(id+".output")) ||
+					bytes.Contains(c.Input, []byte("/"+id+".log")):
+					t.Pickups = append(t.Pickups, c.ref())
+					t.Output = c.ResultText()
+				}
 			}
 		}
 	}
@@ -389,9 +397,20 @@ func (s *Session) Relations() *Relations {
 	// files and outside services
 	files := map[string]*FileTouched{}
 	turnsOf := map[string]map[int]bool{}
+	isLikelyNoise := func(p string) bool {
+		if !strings.Contains(p, "/tmp/") &&
+			!strings.Contains(p, "/.claude/") &&
+			!strings.Contains(p, "node_modules") &&
+			!strings.Contains(p, "/scratchpad/") &&
+			!strings.Contains(p, "/.system_generated/") &&
+			!strings.Contains(p, "/brain/") {
+			return false
+		}
+		return noisePath.MatchString(p) && !brainArtifactPath.MatchString(p)
+	}
 	touch := func(c *ToolCall, path, mode string) {
 		path = strings.TrimPrefix(path, "./")
-		if path == "" || (noisePath.MatchString(path) && !brainArtifactPath.MatchString(path)) {
+		if path == "" || isLikelyNoise(path) {
 			return
 		}
 		f := files[path]

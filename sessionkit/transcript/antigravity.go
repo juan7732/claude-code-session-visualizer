@@ -105,15 +105,36 @@ var (
 
 // ParseAntigravity reads an Antigravity transcript stream (transcript_full.jsonl
 // or transcript.jsonl) and builds a Session with Harness == HarnessAntigravity.
+// Raw lines are read once and decoded into agStep in parallel across GOMAXPROCS
+// workers, avoiding a wasted first decode into Claude's Record envelope.
 func ParseAntigravity(r io.Reader) (*Session, error) {
-	recs, err := ReadAll(r)
+	recs, err := readRawAll(r)
 	partial := errors.Is(err, ErrPartialLine)
 	if err != nil && !partial {
 		return nil, err
 	}
-	s := BuildAntigravity(recs)
+	steps := decodeAGStepsParallel(recs)
+	s := buildAntigravitySteps(recs, steps)
 	s.Partial = partial
 	return s, nil
+}
+
+type decodedAGStep struct {
+	step agStep
+	err  error
+}
+
+func decodeAGStepsParallel(recs []*Record) []decodedAGStep {
+	steps := make([]decodedAGStep, len(recs))
+	parallelFor(len(recs), func(i int) {
+		r := recs[i]
+		if r.Type == MalformedType {
+			steps[i].err = r.Malformed
+			return
+		}
+		steps[i].err = lenient(json.Unmarshal(r.Raw, &steps[i].step))
+	})
+	return steps
 }
 
 func isAntigravityRecords(recs []*Record) bool {
@@ -152,6 +173,10 @@ func isAntigravityPath(path string) bool {
 
 // BuildAntigravity assembles a Session from Antigravity step records.
 func BuildAntigravity(recs []*Record) *Session {
+	return buildAntigravitySteps(recs, decodeAGStepsParallel(recs))
+}
+
+func buildAntigravitySteps(recs []*Record, steps []decodedAGStep) *Session {
 	s := &Session{
 		Harness:      HarnessAntigravity,
 		Records:      recs,
@@ -196,7 +221,7 @@ func BuildAntigravity(recs []*Record) *Session {
 		}
 	}
 
-	for _, r := range recs {
+	for i, r := range recs {
 		s.Totals.Records++
 		if r.Type == MalformedType {
 			s.Totals.Malformed++
@@ -204,14 +229,14 @@ func BuildAntigravity(recs []*Record) *Session {
 			continue
 		}
 
-		var step agStep
-		if err := lenient(json.Unmarshal(r.Raw, &step)); err != nil {
+		if err := steps[i].err; err != nil {
 			r.Type = MalformedType
 			r.Malformed = err
 			s.Totals.Malformed++
 			s.Totals.Types[MalformedType]++
 			continue
 		}
+		step := steps[i].step
 		if step.Type != "" {
 			r.Type = step.Type
 		}
@@ -652,6 +677,9 @@ func parseAGError(raw json.RawMessage) (string, bool) {
 }
 
 func antigravitySpilledPath(content string) string {
+	if !strings.Contains(content, "/.system_generated/steps/") {
+		return ""
+	}
 	m := agSpilledRe.FindStringSubmatch(content)
 	if m == nil {
 		return ""

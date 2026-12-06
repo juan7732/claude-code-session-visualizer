@@ -63,6 +63,7 @@ struct SnapshotRequest {
             case "stats": self.page = .stats
             case "claude", "harnesses": self.page = .claude
             case "primitives": self.page = .primitives
+            case "artifacts": self.page = .artifacts
             case "now": self.page = .now
             case "compare": self.page = .compare
             case let s where s.hasPrefix("session:"): self.page = .session(String(s.dropFirst("session:".count)))

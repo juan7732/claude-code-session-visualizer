@@ -43,7 +43,15 @@ func loadPieces(ctx context.Context, st *store.Store) (*pieces, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &pieces{gen: gen, width: 2 * embed.Dimensions}
+	width := 2 * embed.Dimensions
+	est, _ := st.PieceCount(ctx)
+	p := &pieces{
+		gen:   gen,
+		width: width,
+		rows:  make([]pieceRow, 0, est),
+		segs:  make([]segmentInfo, 0, max(0, est/2)),
+		data:  make([]byte, 0, est*width),
+	}
 	last := int64(-1)
 	err = st.EachPiece(ctx, func(c store.Piece) error {
 		if len(c.Vec) != p.width {

@@ -61,12 +61,27 @@ var halfTable = func() *[1 << 16]float32 {
 // DotPacked is the inner product of q with a packed vector, without unpacking
 // it first. b must hold 2*len(q) bytes.
 func DotPacked(q []float32, b []byte) float32 {
-	if len(b) < 2*len(q) {
+	n := len(q)
+	if n == 0 || len(b) < 2*n {
 		return 0
 	}
-	var s float32
-	for i, x := range q {
-		s += x * halfTable[uint16(b[2*i])|uint16(b[2*i+1])<<8]
+	b = b[:2*n]
+	var s0, s1, s2, s3 float32
+	i := 0
+	for ; i+3 < n; i += 4 {
+		j := 2 * i
+		h0 := binary.LittleEndian.Uint16(b[j:])
+		h1 := binary.LittleEndian.Uint16(b[j+2:])
+		h2 := binary.LittleEndian.Uint16(b[j+4:])
+		h3 := binary.LittleEndian.Uint16(b[j+6:])
+		s0 += q[i] * halfTable[h0]
+		s1 += q[i+1] * halfTable[h1]
+		s2 += q[i+2] * halfTable[h2]
+		s3 += q[i+3] * halfTable[h3]
+	}
+	s := (s0 + s1) + (s2 + s3)
+	for ; i < n; i++ {
+		s += q[i] * halfTable[binary.LittleEndian.Uint16(b[2*i:])]
 	}
 	return s
 }

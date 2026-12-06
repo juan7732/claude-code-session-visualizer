@@ -101,13 +101,7 @@ func (rec *Record) decode() {
 	}
 }
 
-// ReadAll reads every complete record. It returns ErrPartialLine alongside the
-// records read so far when the file ends mid-line.
-//
-// Lines are read in order and decoded in parallel: decoding is where the time
-// goes (a transcript line can be megabytes of base64), and each line stands
-// alone. Measured on a 166 MB transcript, 16 cores, 2026-11-10: 1.93 s → 0.38 s.
-func ReadAll(r io.Reader) ([]*Record, error) {
+func readRawAll(r io.Reader) ([]*Record, error) {
 	rd := NewReader(r)
 	var out []*Record
 	var readErr error
@@ -122,12 +116,16 @@ func ReadAll(r io.Reader) ([]*Record, error) {
 		}
 		out = append(out, rec)
 	}
-	workers := min(runtime.GOMAXPROCS(0), len(out))
+	return out, readErr
+}
+
+func parallelFor(n int, fn func(i int)) {
+	workers := min(runtime.GOMAXPROCS(0), n)
 	if workers <= 1 {
-		for _, rec := range out {
-			rec.decode()
+		for i := 0; i < n; i++ {
+			fn(i)
 		}
-		return out, readErr
+		return
 	}
 	var next atomic.Int64
 	var wg sync.WaitGroup
@@ -137,13 +135,24 @@ func ReadAll(r io.Reader) ([]*Record, error) {
 			defer wg.Done()
 			for {
 				i := int(next.Add(1)) - 1
-				if i >= len(out) {
+				if i >= n {
 					return
 				}
-				out[i].decode()
+				fn(i)
 			}
 		}()
 	}
 	wg.Wait()
+}
+
+// ReadAll reads every complete record. It returns ErrPartialLine alongside the
+// records read so far when the file ends mid-line.
+//
+// Lines are read in order and decoded in parallel: decoding is where the time
+// goes (a transcript line can be megabytes of base64), and each line stands
+// alone. Measured on a 166 MB transcript, 16 cores, 2026-11-10: 1.93 s → 0.38 s.
+func ReadAll(r io.Reader) ([]*Record, error) {
+	out, readErr := readRawAll(r)
+	parallelFor(len(out), func(i int) { out[i].decode() })
 	return out, readErr
 }

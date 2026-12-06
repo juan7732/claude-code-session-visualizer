@@ -35,11 +35,15 @@ func Markdown(w io.Writer, s *transcript.Session, opt Options) error {
 	}
 	stamp := func(t time.Time) string { return t.In(loc).Format("2006-01-02 15:04") }
 	var b strings.Builder
+	speaker := "Claude"
+	if s.Harness == transcript.HarnessAntigravity {
+		speaker = "Antigravity"
+	}
 	if opt.Turn != nil {
 		if *opt.Turn < 0 || *opt.Turn >= len(s.Turns) {
 			return fmt.Errorf("turn %d out of range (session has %d turns)", *opt.Turn, len(s.Turns))
 		}
-		writeTurn(&b, s.Turns[*opt.Turn], opt, stamp)
+		writeTurn(&b, s.Turns[*opt.Turn], speaker, opt, stamp)
 	} else {
 		fmt.Fprintf(&b, "# %s\n\n", oneLine(s.DisplayTitle()))
 		fmt.Fprintf(&b, "%s → %s · %s", stamp(s.FirstAt), stamp(s.LastAt), stats.FormatDuration(s.Duration()))
@@ -53,7 +57,7 @@ func Markdown(w io.Writer, s *transcript.Session, opt Options) error {
 				writeCompaction(&b, s.Compactions[next])
 			}
 			b.WriteString("\n")
-			writeTurn(&b, t, opt, stamp)
+			writeTurn(&b, t, speaker, opt, stamp)
 		}
 		for ; next < len(s.Compactions); next++ {
 			writeCompaction(&b, s.Compactions[next])
@@ -71,7 +75,7 @@ func writeCompaction(b *strings.Builder, c *transcript.Compaction) {
 	b.WriteString(". The model continued from a summary.\n")
 }
 
-func writeTurn(b *strings.Builder, t *transcript.Turn, opt Options, stamp func(time.Time) string) {
+func writeTurn(b *strings.Builder, t *transcript.Turn, speaker string, opt Options, stamp func(time.Time) string) {
 	fmt.Fprintf(b, "## Turn %d · %s\n\n", t.Index, stamp(t.StartAt))
 	switch {
 	case t.Prompt != nil:
@@ -103,7 +107,7 @@ func writeTurn(b *strings.Builder, t *transcript.Turn, opt Options, stamp func(t
 			}
 		}
 		if text := strings.TrimSpace(a.Text()); text != "" {
-			fmt.Fprintf(b, "\n**Claude**\n\n%s\n", text)
+			fmt.Fprintf(b, "\n**%s**\n\n%s\n", speaker, text)
 			inList = false
 		}
 		if len(a.ToolCalls) > 0 && !inList {

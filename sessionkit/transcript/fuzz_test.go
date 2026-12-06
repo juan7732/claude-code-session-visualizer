@@ -47,6 +47,7 @@ func FuzzParse(f *testing.F) {
 		_ = s.Relations()
 		_ = PrimitivesOf(s)
 		_ = s.DisplayTitle()
+		_ = s.Attachments()
 		for i := range s.Images() {
 			_, _, _ = s.ImageData(i)
 		}
@@ -56,6 +57,51 @@ func FuzzParse(f *testing.F) {
 		}
 		if _, err := json.Marshal(s); err != nil {
 			t.Fatalf("a parsed session must encode: %v", err)
+		}
+	})
+}
+
+// FuzzParseAntigravity feeds the Antigravity step parser, chapter/swarm/file
+// extractors, and JSON encoder arbitrary step JSONL streams.
+//
+//	go test -run '^$' -fuzz FuzzParseAntigravity -fuzztime 1m ./sessionkit/transcript/
+func FuzzParseAntigravity(f *testing.F) {
+	f.Add([]byte(`{"step_index":1,"type":"USER_INPUT","created_at":"2026-11-10T11:50:00Z","content":"<ADDITIONAL_METADATA>\nOS: mac\n</ADDITIONAL_METADATA>\n<USER_REQUEST>\nVerify parser.\n</USER_REQUEST>","media":[{"mime_type":"image/png","path":"/tmp/x.png"}]}
+{"step_index":2,"type":"PLANNER_RESPONSE","created_at":"2026-11-10T11:50:02Z","model":"gemini-4-carbon-medium","thinking":"Checking.","content":"Running.","tool_calls":[{"name":"update_steps","args":{"steps":[{"title":"Step A","status":"in_progress"}]}},{"name":"update_focus","args":{"focus":"Fuzzing"}},{"name":"write_file","args":{"Path":"/brain/abc/plan.md","Content":"# Plan\n"}}],"input_tokens":500,"cache_read_tokens":2000,"output_tokens":90,"stop_reason":"STOP_REASON_TOOL_CALLS"}
+{"step_index":3,"type":"GENERIC","created_at":"2026-11-10T11:50:03Z","content":"Created At: 2026-11-10T11:50:02Z\nCompleted At: 2026-11-10T11:50:03Z\nThe tool's output was truncated. file:///brain/abc/.system_generated/steps/3/output.txt"}
+{"step_index":4,"type":"CHECKPOINT","created_at":"2026-11-10T11:51:00Z","model":"gemini-4-carbon-medium","content":"## Summary\nDone.","input_tokens":400,"cache_read_tokens":1000,"output_tokens":50}
+{"step_index":5,"type":"SYSTEM_MESSAGE","created_at":"2026-11-10T11:52:00Z","content":"@worker-1 finished Screenshot: /tmp/shot.png"}
+`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		s, err := ParseAntigravity(bytes.NewReader(data))
+		if s == nil {
+			if err == nil {
+				t.Fatal("no session and no error")
+			}
+			return
+		}
+		for i := range s.Actions {
+			_, _ = s.ContextOf(i, true)
+		}
+		for i := range s.Compactions {
+			_, _ = s.CompactionOf(i, true)
+		}
+		rel := s.Relations()
+		_ = PrimitivesOf(s)
+		_ = s.DisplayTitle()
+		_ = s.Attachments()
+		for i := range s.Images() {
+			_, _, _ = s.ImageData(i)
+		}
+		for _, c := range s.ToolCalls {
+			_, _ = s.SpilledPath(c)
+			_ = ToolSummary(c.Name, c.Input)
+		}
+		for _, fTouch := range rel.Files {
+			_ = BuildSessionFile(s, fTouch, fTouch.Path, fTouch.Path, nil, nil, nil)
+		}
+		if _, err := json.Marshal(s); err != nil {
+			t.Fatalf("a parsed Antigravity session must encode: %v", err)
 		}
 	})
 }
