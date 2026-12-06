@@ -102,6 +102,7 @@ Try it:  curl --unix-socket ~/.sessionkit/skit.sock http://skit/v0/status`,
 			if embedEvery > 0 {
 				go s.EmbedEvery(ctx, embedEvery)
 			}
+			go s.SyncEvery(ctx, 3*time.Minute)
 			fmt.Fprintf(cmd.ErrOrStderr(), "skit serve: listening on %s (watch=%v)\n", socket, !noWatch)
 			return s.Serve(ctx, ln, socket)
 		},

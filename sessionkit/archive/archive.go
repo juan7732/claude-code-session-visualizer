@@ -103,6 +103,9 @@ type Options struct {
 	// Unforget clears a prior `skit forget` tombstone for this session before
 	// archiving it again.
 	Unforget bool
+	// OriginHost overrides the machine name recorded for this session (e.g.
+	// `--origin air` on `skit archive --from` or a remote sync bundle).
+	OriginHost string
 }
 
 // Result says what Ingest did.
@@ -138,8 +141,13 @@ func (a *Archive) Summary(l catalog.Located) (sum stats.Summary, fresh bool, err
 		return sum, false, err
 	}
 	s.ApplyPricing(a.pricing())
+	origin := resolveOriginHost(a.Home, "", s.OriginHost, row)
+	s.OriginHost = origin
 	sum = stats.Compute(s, l.Project.Slug, stats.Options{Pricing: a.pricing()})
-	r := rowFor(l, s, sum)
+	if row != nil && row.SupersededBy != "" {
+		sum.SupersededBy = row.SupersededBy
+	}
+	r := rowFor(l, s, sum, row)
 	// DECISION: an archived row from an earlier schema keeps its number. This
 	// writes the summary only; the segments, files and uses the index holds for
 	// an archived session are Ingest's to write, and it skips a row that says it
@@ -164,12 +172,33 @@ func (a *Archive) sourceMatches(row *store.SessionRow, l catalog.Located) bool {
 		row.SourceSub == sourceSubFingerprint(l)
 }
 
-func rowFor(l catalog.Located, s *transcript.Session, sum stats.Summary) store.SessionRow {
+func resolveOriginHost(homeDir, explicit, parsed string, existing *store.SessionRow) string {
+	if explicit != "" {
+		return home.NormalizeHost(explicit)
+	}
+	if parsed != "" {
+		return home.NormalizeHost(parsed)
+	}
+	if existing != nil && existing.OriginHost != "" {
+		return existing.OriginHost
+	}
+	return home.LocalHost(homeDir)
+}
+
+func rowFor(l catalog.Located, s *transcript.Session, sum stats.Summary, existing *store.SessionRow) store.SessionRow {
+	if existing != nil && existing.SupersededBy != "" && sum.SupersededBy == "" {
+		sum.SupersededBy = existing.SupersededBy
+	}
+	proj := sum.Project
+	if proj == "" {
+		proj = l.Project.Slug
+	}
 	b, _ := json.Marshal(sum)
 	return store.SessionRow{
-		ID: l.File.ID, Harness: sum.Harness, Project: l.Project.Slug, SourcePath: l.File.Path, SourceSize: l.File.Bytes, SourceMtime: l.File.ModTime.UnixNano(),
+		ID: l.File.ID, Harness: sum.Harness, Project: proj, SourcePath: l.File.Path, SourceSize: l.File.Bytes, SourceMtime: l.File.ModTime.UnixNano(),
 		SourceSub: sourceSubFingerprint(l), Records: s.Totals.Records, FirstAt: s.FirstAt, LastAt: s.LastAt,
 		Title: sum.Title, OwnerAccount: s.OwnerAccount, OwnerOrg: s.OwnerOrg, Summary: b,
+		OriginHost: sum.OriginHost, Recovered: sum.Recovered, SupersededBy: sum.SupersededBy,
 	}
 }
 
@@ -222,8 +251,16 @@ func (a *Archive) Ingest(l catalog.Located, opt Options) (Result, error) {
 	// have the answers it will ask for ready before it asks.
 	go loaded.warm()
 	s := loaded.Session
+	origin := resolveOriginHost(a.Home, opt.OriginHost, s.OriginHost, row)
+	s.OriginHost = origin
 	rel := loaded.Relations()
 	sum := stats.Compute(s, l.Project.Slug, stats.Options{Relations: rel, Pricing: a.pricing()})
+	res.Project = sum.Project
+	if row != nil && row.Archived() && row.ArchivePath != "" {
+		res.Path = row.ArchivePath
+	} else if sum.Project != "" {
+		res.Path = a.PathFor(l.File.Harness, sum.Project, l.File.ID)
+	}
 
 	st, kept, err := a.copyMain(l, row, res.Path, keep)
 	if kept != "" {
@@ -250,7 +287,7 @@ func (a *Archive) Ingest(l catalog.Located, opt Options) (Result, error) {
 		return res, err
 	}
 
-	if err := a.Store.UpsertSummary(rowFor(l, s, sum)); err != nil {
+	if err := a.Store.UpsertSummary(rowFor(l, s, sum, row)); err != nil {
 		return res, err
 	}
 	if err := a.Store.ReplaceSegments(l.File.ID, SegmentsWithRelations(s, rel)); err != nil {
@@ -279,6 +316,9 @@ func (a *Archive) Ingest(l catalog.Located, opt Options) (Result, error) {
 	st.Fingerprint = fp
 	if err := a.Store.SetArchive(l.File.ID, st); err != nil {
 		return res, err
+	}
+	if s.Recovered {
+		_, _ = a.ReconcileSuperseded()
 	}
 	res.Action = "archived"
 	if row != nil && row.Archived() {
@@ -348,6 +388,9 @@ func (a *Archive) Load(id string) (*transcript.Session, *store.SessionRow, error
 			sub.Cwds = append([]string(nil), s.Cwds...)
 		}
 		s.AttachSubagent(sa)
+	}
+	if row.OriginHost != "" && s.OriginHost == "" {
+		s.OriginHost = row.OriginHost
 	}
 	s.ApplyPricing(a.pricing())
 	return s, row, nil

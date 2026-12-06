@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>SessionKit Vault</title>
+    <style>
+      :root {
+        color-scheme: dark light;
+        --bg: #0c0f15;
+        --panel: #141923;
+        --panel2: #1b2230;
+        --line: #252f42;
+        --ink: #edf1f8;
+        --ink2: #c2ccde;
+        --muted: #8592a8;
+        --accent: #7f8eff;
+        --accent-soft: rgba(127, 142, 255, 0.16);
+        --claude: #d98354;
+        --ag: #57b5ff;
+        --ok: #3ecf8e;
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          --bg: #f5f7fb;
+          --panel: #ffffff;
+          --panel2: #eef2f9;
+          --line: #dce2ee;
+          --ink: #131822;
+          --ink2: #343d4e;
+          --muted: #647084;
+          --accent: #4c5be0;
+          --accent-soft: rgba(76, 91, 224, 0.12);
+          --claude: #b85d2b;
+          --ag: #0d7bd4;
+          --ok: #1b9e63;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+          env(safe-area-inset-left);
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          14px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          "SF Pro Text",
+          system-ui,
+          sans-serif;
+      }
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background: var(--panel);
+        border-bottom: 1px solid var(--line);
+        padding: 12px 16px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+      }
+      .brand {
+        font-weight: 700;
+        font-size: 16px;
+        letter-spacing: -0.01em;
+      }
+      .sub {
+        color: var(--muted);
+        font-size: 12px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+      .spacer {
+        flex: 1;
+      }
+      .search {
+        display: flex;
+        gap: 6px;
+        width: min(420px, 100%);
+      }
+      .search input {
+        flex: 1;
+        padding: 7px 11px;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+        background: var(--bg);
+        color: var(--ink);
+        font-size: 13.5px;
+      }
+      .pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        padding: 10px 16px 4px;
+      }
+      .pill {
+        padding: 4px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+        background: var(--panel);
+        color: var(--muted);
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .pill.on {
+        background: var(--accent-soft);
+        border-color: var(--accent);
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+        gap: 8px;
+        padding: 8px 16px;
+      }
+      .stat {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 10px 12px;
+      }
+      .stat .v {
+        font-size: 19px;
+        font-weight: 700;
+      }
+      .stat .k {
+        font-size: 10.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--muted);
+      }
+      main {
+        display: grid;
+        grid-template-columns: 390px 1fr;
+        gap: 12px;
+        padding: 8px 16px 32px;
+      }
+      @media (max-width: 860px) {
+        main {
+          grid-template-columns: 1fr;
+        }
+        main.reading #listPane {
+          display: none;
+        }
+        main:not(.reading) #detailPane {
+          display: none;
+        }
+      }
+      .pane {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        overflow: hidden;
+      }
+      .row {
+        padding: 11px 13px;
+        border-bottom: 1px solid var(--line);
+        cursor: pointer;
+      }
+      .row:hover,
+      .row.sel {
+        background: var(--accent-soft);
+      }
+      .row-title {
+        font-weight: 600;
+        font-size: 13.5px;
+        margin-bottom: 4px;
+        word-break: break-word;
+      }
+      .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+        color: var(--muted);
+        font-size: 11.5px;
+      }
+      .badge {
+        display: inline-block;
+        padding: 1px 6px;
+        border-radius: 5px;
+        font-size: 10.5px;
+        font-weight: 600;
+        background: var(--panel2);
+        color: var(--ink2);
+      }
+      .badge.claude {
+        color: var(--claude);
+      }
+      .badge.antigravity {
+        color: var(--ag);
+      }
+      .badge.origin {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+      .detail {
+        padding: 16px;
+      }
+      .back-btn {
+        display: none;
+        margin-bottom: 12px;
+        padding: 6px 11px;
+        border-radius: 7px;
+        border: 1px solid var(--line);
+        background: var(--panel2);
+        color: var(--ink);
+        cursor: pointer;
+      }
+      @media (max-width: 860px) {
+        .back-btn {
+          display: inline-block;
+        }
+      }
+      .turn {
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 12px;
+        margin-bottom: 10px;
+        background: var(--bg);
+      }
+      .prompt {
+        font-weight: 600;
+        padding-bottom: 8px;
+        margin-bottom: 8px;
+        border-bottom: 1px solid var(--line);
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .reply {
+        white-space: pre-wrap;
+        word-break: break-word;
+        color: var(--ink2);
+        font-size: 13.5px;
+      }
+      .tools {
+        margin-top: 6px;
+        font-size: 11.5px;
+        color: var(--muted);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+      pre {
+        background: var(--panel2);
+        padding: 10px;
+        border-radius: 8px;
+        overflow-x: auto;
+        font-size: 12px;
+      }
+      .logout {
+        border: 1px solid var(--line);
+        background: transparent;
+        color: var(--muted);
+        border-radius: 7px;
+        padding: 5px 9px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <div class="brand">SessionKit Vault</div>
+        <div class="sub" id="vaultMeta">Loading vault…</div>
+      </div>
+      <div class="spacer"></div>
+      <div class="search">
+        <input id="q" type="search" placeholder="Search prompts, replies, tools, files…" />
+      </div>
+      <form method="post" action="/logout"><button class="logout" type="submit">Sign out</button></form>
+    </header>
+
+    <div class="pills" id="filters"></div>
+    <div class="stats" id="stats"></div>
+
+    <main id="mainGrid">
+      <div class="pane" id="listPane"></div>
+      <div class="pane detail" id="detailPane">
+        <div style="color: var(--muted)">
+          Select a session to inspect its summary, chapters, artifacts, and transcript.
+        </div>
+      </div>
+    </main>
+
+    <script>
+      const state = { harness: "", origin: "", q: "", origins: [], sessions: [], selected: null };
+
+      function esc(s) {
+        return String(s ?? "").replace(
+          /[&<>"']/g,
+          (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+        );
+      }
+      function shortProject(slug, cwd) {
+        if (cwd) {
+          const p = cwd.split("/").filter(Boolean);
+          return p[p.length - 1] || slug;
+        }
+        return (slug || "").split("-").pop() || slug;
+      }
+      function fmtMoney(v) {
+        return v == null ? "—" : "$" + Number(v).toFixed(2);
+      }
+      function fmtDur(sec) {
+        sec = Math.round(sec || 0);
+        if (sec < 60) return sec + "s";
+        const m = Math.floor(sec / 60);
+        if (m < 60) return m + "m";
+        return Math.floor(m / 60) + "h " + (m % 60) + "m";
+      }
+
+      async function getJSON(url) {
+        const res = await fetch(url);
+        if (res.status === 401) {
+          location.reload();
+          throw new Error("unauthorized");
+        }
+        return res.json();
+      }
+
+      function renderFilters() {
+        const el = document.getElementById("filters");
+        let html = "";
+        for (const [val, label] of [
+          ["", "All Harnesses"],
+          ["claude", "Claude"],
+          ["antigravity", "Antigravity"],
+        ]) {
+          html += `<button class="pill ${state.harness === val ? "on" : ""}" onclick="setHarness('${val}')">${esc(label)}</button>`;
+        }
+        if (state.origins.length > 0) {
+          html += `<span style="width:10px"></span>`;
+          html += `<button class="pill ${state.origin === "" ? "on" : ""}" onclick="setOrigin('')">All Machines</button>`;
+          for (const o of state.origins) {
+            html += `<button class="pill ${state.origin === o ? "on" : ""}" onclick="setOrigin('${esc(o)}')">${esc(o)}</button>`;
+          }
+        }
+        el.innerHTML = html;
+      }
+
+      window.setHarness = (h) => {
+        state.harness = h;
+        refresh();
+      };
+      window.setOrigin = (o) => {
+        state.origin = o;
+        refresh();
+      };
+
+      async function refresh() {
+        const params = new URLSearchParams();
+        if (state.harness) params.set("harness", state.harness);
+        if (state.origin) params.set("origin", state.origin);
+        const ovRes = await getJSON("/vault/v0/overview?" + params.toString());
+        state.origins = ovRes.origins || [];
+        renderFilters();
+
+        const ov = ovRes.overview || {};
+        const tot = ov.totals || {};
+        document.getElementById("vaultMeta").textContent = `${ovRes.device || "skitd"} · ${ovRes.version || ""}`;
+        document.getElementById("stats").innerHTML = [
+          [ov.sessions || 0, "Vaulted Sessions"],
+          [fmtDur((ov.time || {}).seconds || 0), "Active Time"],
+          [tot.turns || 0, "Turns"],
+          [tot.actions || 0, "Actions"],
+          [fmtMoney(tot.cost_usd), "API-Equivalent"],
+        ]
+          .map(([v, k]) => `<div class="stat"><div class="v">${esc(v)}</div><div class="k">${esc(k)}</div></div>`)
+          .join("");
+
+        if (state.q.trim()) {
+          const sp = new URLSearchParams({ q: state.q.trim() });
+          if (state.harness) sp.set("harness", state.harness);
+          const hits = await getJSON("/vault/v0/search?" + sp.toString());
+          document.getElementById("listPane").innerHTML =
+            hits.length === 0
+              ? `<div class="row" style="color:var(--muted)">No matches for "${esc(state.q)}".</div>`
+              : hits
+                  .map(
+                    (h) => `
+        <div class="row" onclick="openSession('${esc(h.session)}')">
+          <div class="row-title">${esc(h.title || h.session.slice(0, 8))}</div>
+          <div class="meta"><span class="badge">${esc(h.kind)}</span><span>Turn ${h.turn}</span></div>
+          <div style="margin-top:4px;font-size:12px;color:var(--ink2)">${esc(h.snippet)}</div>
+        </div>`,
+                  )
+                  .join("");
+          return;
+        }
+
+        state.sessions = await getJSON("/vault/v0/sessions?" + params.toString());
+        document.getElementById("listPane").innerHTML =
+          state.sessions.length === 0
+            ? `<div class="row" style="color:var(--muted)">No sessions vaulted yet.</div>`
+            : state.sessions
+                .map(
+                  (s) => `
+      <div class="row ${state.selected === s.id ? "sel" : ""}" onclick="openSession('${esc(s.id)}')">
+        <div class="row-title">${esc(s.title || s.id.slice(0, 8))}</div>
+        <div class="meta">
+          <span class="badge ${esc(s.harness)}">${s.harness === "antigravity" ? "✦ Antigravity" : "Claude"}</span>
+          ${s.origin_host ? `<span class="badge origin">${esc(s.origin_host)}</span>` : ""}
+          ${s.recovered ? `<span class="badge">recovered</span>` : ""}
+          <span>${esc(shortProject(s.project, s.cwd))}</span>
+          <span>· ${s.turns || 0}t / ${s.requests || 0}a</span>
+          <span>· ${fmtMoney(s.cost_usd)}</span>
+        </div>
+      </div>`,
+                )
+                .join("");
+      }
+
+      window.closeDetail = () => {
+        document.getElementById("mainGrid").classList.remove("reading");
+      };
+
+      window.openArtifact = async (sessionId, name) => {
+        const art = await getJSON(
+          `/vault/v0/sessions/${encodeURIComponent(sessionId)}/artifacts/${encodeURIComponent(name)}`,
+        );
+        const box = document.getElementById("artifactBody");
+        if (box)
+          box.innerHTML = `<h4 style="margin:8px 0">${esc(name)}</h4><pre>${esc(art.text || "(binary or empty deliverable)")}</pre>`;
+      };
+
+      window.openSession = async (id) => {
+        state.selected = id;
+        document.getElementById("mainGrid").classList.add("reading");
+        const pane = document.getElementById("detailPane");
+        pane.innerHTML = `<button class="back-btn" onclick="closeDetail()">← Sessions</button><div style="color:var(--muted)">Loading session…</div>`;
+        const data = await getJSON(`/vault/v0/sessions/${encodeURIComponent(id)}`);
+        const doc = data.document || {};
+        const sum = doc.summary || {};
+        const rel = data.relations || {};
+        const arts = data.artifacts || [];
+
+        let chaptersHTML = "";
+        if ((rel.chapters || []).length > 0) {
+          chaptersHTML =
+            `<h3 style="margin:14px 0 6px;font-size:13px;text-transform:uppercase;color:var(--muted)">Chapters</h3>` +
+            rel.chapters
+              .map(
+                (c) =>
+                  `<div style="font-size:12.5px;margin-bottom:4px">• <strong>${esc(c.title)}</strong> <span style="color:var(--muted)">(${c.actions} actions · ${fmtDur(c.seconds)})</span></div>`,
+              )
+              .join("");
+        }
+
+        let artsHTML = "";
+        if (arts.length > 0) {
+          artsHTML =
+            `<h3 style="margin:14px 0 6px;font-size:13px;text-transform:uppercase;color:var(--muted)">Deliverables (${arts.length})</h3><div style="display:flex;flex-wrap:wrap;gap:6px">` +
+            arts
+              .map(
+                (a) =>
+                  `<button class="pill" onclick="openArtifact('${esc(doc.id)}','${esc(a.name)}')">${esc(a.name)}</button>`,
+              )
+              .join("") +
+            `</div><div id="artifactBody"></div>`;
+        }
+
+        const turnsHTML = (doc.turns || [])
+          .map((t) => {
+            const pText = t.prompt ? t.prompt.text : t.inferred ? "(resumed turn)" : "(system turn)";
+            const replies = [];
+            const tools = [];
+            for (const act of t.actions || []) {
+              for (const b of act.blocks || []) {
+                if (b.type === "text" && b.text) replies.push(b.text);
+                if (b.type === "tool_use" && b.name) tools.push(b.name);
+              }
+            }
+            return `<div class="turn">
+      <div class="prompt">Turn ${t.index} · ${esc(pText)}</div>
+      ${replies.length ? `<div class="reply">${esc(replies.join("\n\n"))}</div>` : ""}
+      ${tools.length ? `<div class="tools">Tools (${tools.length}): ${esc(tools.slice(0, 14).join(", "))}${tools.length > 14 ? "…" : ""}</div>` : ""}
+    </div>`;
+          })
+          .join("");
+
+        pane.innerHTML = `
+    <button class="back-btn" onclick="closeDetail()">← Sessions</button>
+    <h2 style="margin:0 0 6px;font-size:19px">${esc(sum.title || doc.id)}</h2>
+    <div class="meta" style="margin-bottom:12px">
+      <span class="badge ${esc(doc.harness)}">${doc.harness === "antigravity" ? "✦ Antigravity" : "Claude"}</span>
+      ${sum.origin_host ? `<span class="badge origin">${esc(sum.origin_host)}</span>` : ""}
+      ${sum.recovered ? `<span class="badge">recovered</span>` : ""}
+      <span>${esc(sum.cwd || sum.project)}</span>
+      <span>· ${sum.duration || ""} (${sum.in_turns || "0s"} active)</span>
+      <span>· ${fmtMoney(sum.cost_usd)}</span>
+    </div>
+    ${chaptersHTML}
+    ${artsHTML}
+    <h3 style="margin:16px 0 8px;font-size:13px;text-transform:uppercase;color:var(--muted)">Transcript (${(doc.turns || []).length} turns)</h3>
+    ${turnsHTML}
+  `;
+      };
+
+      let timer = null;
+      document.getElementById("q").addEventListener("input", (e) => {
+        state.q = e.target.value;
+        clearTimeout(timer);
+        timer = setTimeout(refresh, 200);
+      });
+
+      refresh();
+    </script>
+  </body>
+</html>

@@ -39,6 +39,76 @@ func (a *Archive) ForgottenSet() map[string]bool {
 	return out
 }
 
+// ForgottenMap returns forgotten session IDs with the UTC timestamp each was
+// forgotten, for tombstone propagation across synced devices (ADR 0013).
+func (a *Archive) ForgottenMap() map[string]time.Time {
+	m, err := readForgotten(a.Home)
+	if err != nil || len(m) == 0 {
+		return map[string]time.Time{}
+	}
+	return m
+}
+
+// ApplyRemoteForgotten applies tombstones from a synced peer: any session not
+// re-archived after `forgottenAt` is purged locally and recorded in
+// `forgotten.json` (#15 / ADR 0013).
+func (a *Archive) ApplyRemoteForgotten(incoming map[string]time.Time) (int, error) {
+	if len(incoming) == 0 {
+		return 0, nil
+	}
+	applied := 0
+	for id, at := range incoming {
+		if id == "" || at.IsZero() || !isSafeBundleToken(id) {
+			continue
+		}
+		if a.IsForgotten(id) {
+			continue
+		}
+		row, _ := a.Store.Session(id)
+		if row != nil && !row.ArchivedAt.IsZero() && row.ArchivedAt.After(at) {
+			// Explicitly unforgotten and re-archived more recently than the tombstone.
+			continue
+		}
+		if row != nil {
+			if _, err := a.Forget(&catalog.Report{}, id); err == nil {
+				applied++
+				continue
+			}
+		}
+		if err := setForgottenAt(a.Home, id, at); err == nil {
+			applied++
+		}
+	}
+	return applied, nil
+}
+
+func setForgottenAt(dir, id string, at time.Time) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	unlock, err := lockForgotten(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	all, err := readForgotten(dir)
+	if err != nil {
+		return err
+	}
+	if all == nil {
+		all = map[string]time.Time{}
+	}
+	if cur, ok := all[id]; ok && !at.After(cur) {
+		return nil
+	}
+	all[id] = at.UTC()
+	b, err := json.MarshalIndent(all, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(ForgottenPath(dir), append(b, '\n'))
+}
+
 // IsForgotten reports whether id has been forgotten.
 func (a *Archive) IsForgotten(id string) bool {
 	if id == "" {
@@ -392,7 +462,7 @@ func writeForgotten(dir, id string, add bool) error {
 		all = map[string]time.Time{}
 	}
 	if add {
-		all[id] = time.Now().UTC().Truncate(time.Second)
+		all[id] = time.Now().UTC()
 	} else {
 		delete(all, id)
 	}

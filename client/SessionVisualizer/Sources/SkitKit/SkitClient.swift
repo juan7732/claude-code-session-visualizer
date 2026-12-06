@@ -271,6 +271,17 @@ public struct SkitClient: Sendable {
         try await send("DELETE", "/v0/sessions/\(Self.escape(id))", body: nil)
     }
 
+    /// Current `skitd` sync configuration, last run status, and cached remote vault catalog (`GET /v0/sync`).
+    public func syncStatus() async throws -> SyncStatusReport {
+        try await get("/v0/sync")
+    }
+
+    /// Updates sync settings/token or runs an immediate push/pull pass (`POST /v0/sync`).
+    @discardableResult
+    public func syncControl(_ request: SyncControlRequest) async throws -> SyncStatusReport {
+        try await send("POST", "/v0/sync", body: try JSONEncoder().encode(request))
+    }
+
     // MARK: -
 
     private func get<T: Decodable & Sendable>(_ path: String) async throws -> T {

@@ -10,9 +10,10 @@ struct SettingsView: View {
             TranscriptSettings().tabItem { Label("Transcript", systemImage: "text.bubble") }
             CanvasSettings().tabItem { Label("Canvas", systemImage: "point.3.connected.trianglepath.dotted") }
             TimelineSettings().tabItem { Label("Timeline", systemImage: "timeline.selection") }
+            SyncSettings().tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath.icloud") }
             EngineSettings().tabItem { Label("Engine", systemImage: "shippingbox") }
         }
-        .frame(width: 560, height: 420)
+        .frame(width: 600, height: 460)
     }
 }
 

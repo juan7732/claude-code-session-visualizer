@@ -27,6 +27,12 @@ func Build(recs []*Record) *Session {
 	actionsByReq := map[string]*Action{}
 	var leaf string
 	var pendingCompaction *Compaction
+	for _, r := range recs {
+		if r.Type == "teleported-from" {
+			s.Recovered = true
+			break
+		}
+	}
 
 	for _, r := range recs {
 		s.Totals.Records++
@@ -133,6 +139,8 @@ func Build(recs []*Record) *Session {
 			if r.Decode(&o) == nil {
 				s.OwnerAccount, s.OwnerOrg = o.Account, o.Org
 			}
+		case "teleported-from":
+			s.Recovered = true
 		case "queue-operation", "bridge-session", "atis-latch", "mode", "permission-mode",
 			"tools-used", "file-history-snapshot", "file-history-delta":
 			// known, not modelled yet
@@ -156,6 +164,9 @@ func Build(recs []*Record) *Session {
 	s.buildChain(leaf)
 	s.markRewound()
 	s.groupTurns(actionsByReq)
+	if s.Recovered {
+		s.inferTeleportedOrigin()
+	}
 	s.ApplyPricing(pricing.Starter())
 	s.noNullLists()
 	return s
@@ -208,10 +219,7 @@ func (s *Session) addAssistant(r *Record, actions map[string]*Action, calls map[
 	if r.Message == nil {
 		return
 	}
-	key := r.RequestID
-	if key == "" {
-		key = "uuid:" + r.UUID // synthetic records have no requestId; each is its own turn
-	}
+	key := s.actionKey(r)
 	t, ok := actions[key]
 	if !ok {
 		t = &Action{Index: len(s.Actions), RequestID: r.RequestID, MessageID: r.Message.ID, Model: r.Message.Model, At: r.Timestamp, Cwd: r.Cwd,

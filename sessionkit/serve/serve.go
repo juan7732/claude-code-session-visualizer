@@ -78,6 +78,9 @@ type Server struct {
 	sweptOnce    sync.Once
 	lastEmbedErr string // the last background failure logged, so it is logged once
 
+	syncMu      sync.Mutex
+	lastSyncErr string
+
 	annMu   sync.Mutex
 	started time.Time
 }
@@ -159,6 +162,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v0/search", s.search)
 	mux.HandleFunc("POST /v0/archive", s.archive)
 	mux.HandleFunc("GET /v0/archive/verify", s.verify)
+	mux.HandleFunc("GET /v0/sync", s.syncStatus)
+	mux.HandleFunc("POST /v0/sync", s.syncControl)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, fmt.Sprintf("no route %s %s (see GET /v0)", r.Method, r.URL.Path))
 	})

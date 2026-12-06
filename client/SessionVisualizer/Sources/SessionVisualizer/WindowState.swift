@@ -630,6 +630,7 @@ final class WindowState {
     /// The directory Claude Code or Antigravity was started in; nil shows every project.
     var filterProject: String?
     var filterTag: String?
+    var filterOrigin: String?
     var filterHarness = HarnessFilter.all
     var nowHarness = HarnessFilter.all
 
@@ -651,6 +652,7 @@ final class WindowState {
     /// The rows of the Sessions page: filtered, pinned first, then by the chosen order.
     func rows(in store: AppStore, sort: SessionSort) -> [SessionSummary] {
         var rows = store.sessions.filter { filterHarness.matches($0.harness) }
+        if let filterOrigin { rows = rows.filter { $0.originHost == filterOrigin } }
         if let filterProject { rows = rows.filter { $0.cwd == filterProject } }
         if let filterTag { rows = rows.filter { store.annotation($0.id).tags.contains(filterTag) } }
         func key(_ r: SessionSummary) -> Double {
@@ -679,5 +681,16 @@ final class WindowState {
             counts[cwd, default: 0] += 1
         }
         return order.map { ($0, counts[$0] ?? 0) }
+    }
+
+    /// Distinct machine origins (`origin_host`) across known sessions, most sessions first.
+    func origins(in store: AppStore) -> [(host: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for row in store.sessions where filterHarness.matches(row.harness) {
+            guard let host = row.originHost, !host.isEmpty else { continue }
+            counts[host, default: 0] += 1
+        }
+        return counts.keys.sorted { (counts[$0] ?? 0) > (counts[$1] ?? 0) || ($0 < $1 && counts[$0] == counts[$1]) }
+            .map { ($0, counts[$0] ?? 0) }
     }
 }

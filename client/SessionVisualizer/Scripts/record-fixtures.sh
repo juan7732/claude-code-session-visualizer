@@ -145,6 +145,7 @@ PY
 export HOME="$work/home"
 # Times in the Markdown export are local: record them the same everywhere.
 export TZ=UTC
+export SKIT_ORIGIN=fixture-mac
 export ANTIGRAVITY_APP_PATH="$work/Antigravity.app"
 unset SKIT_HOME CLAUDE_CONFIG_DIR ANTIGRAVITY_APP_DATA_DIR GEMINI_CONFIG_DIR
 sock="$work/s.sock"
@@ -224,6 +225,7 @@ get "/v0/sessions/$ag_id/actions/0" action-antigravity.json
 get "/v0/sessions/$ag_id/relations" relations-antigravity.json
 send POST /v0/archive "{\"ids\":[\"$ag_id\"]}" archive-antigravity.json
 get /v0/artifacts artifacts.json
+get /v0/sync sync.json
 get "/v0/sessions/$ag_id/artifacts" session-artifacts.json
 get "/v0/sessions/$ag_id/artifacts/plan.md" artifact-plan.json
 get "/v0/search?q=unified&harness=antigravity&limit=50" search-antigravity.json

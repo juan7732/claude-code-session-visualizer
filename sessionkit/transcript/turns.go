@@ -68,10 +68,7 @@ func (s *Session) groupTurns(actionsByReq map[string]*Action) {
 				curMissingRoot = ""
 			}
 		case "assistant":
-			key := r.RequestID
-			if key == "" {
-				key = "uuid:" + r.UUID
-			}
+			key := s.actionKey(r)
 			a := actionsByReq[key]
 			if a == nil || seen[a] {
 				continue

@@ -28,6 +28,9 @@ func DBPath(dir string) string { return filepath.Join(dir, "skit.sqlite") }
 // PricingPath is the user-editable pricing table inside a skit home (ADR 0003).
 func PricingPath(dir string) string { return filepath.Join(dir, "pricing.json") }
 
+// SyncConfigPath is the opt-in remote sync configuration inside a skit home (ADR 0013).
+func SyncConfigPath(dir string) string { return filepath.Join(dir, "sync.json") }
+
 // ArchiveDir is where raw transcripts are kept inside a skit home.
 func ArchiveDir(dir string) string { return filepath.Join(dir, "archive") }
 

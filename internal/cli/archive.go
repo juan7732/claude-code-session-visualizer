@@ -12,7 +12,7 @@ import (
 
 func newArchive() *cobra.Command {
 	var strip, verify, unforget bool
-	var project string
+	var project, fromPath, origin string
 	cmd := &cobra.Command{
 		Use:   "archive [session...]",
 		Short: "Copy sessions into the durable archive and index them for search",
@@ -45,6 +45,9 @@ nothing and exits non-zero when a copy is missing, corrupt or the wrong length.`
 			if verify {
 				return runVerify(cmd, a, args)
 			}
+			if fromPath != "" {
+				return runImportFrom(cmd, a, fromPath, archive.Options{StripRequests: strip, Unforget: unforget, OriginHost: origin})
+			}
 			var targets []catalog.Located
 			if len(args) > 0 {
 				for _, q := range args {
@@ -69,7 +72,7 @@ nothing and exits non-zero when a copy is missing, corrupt or the wrong length.`
 			var results []archive.Result
 			counts := map[string]int{}
 			for _, l := range targets {
-				res, err := a.Ingest(l, archive.Options{StripRequests: strip, Unforget: unforget})
+				res, err := a.Ingest(l, archive.Options{StripRequests: strip, Unforget: unforget, OriginHost: origin})
 				if err != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "skit: %s: %v\n", short(l.File.ID), err)
 					res.Action, res.Error = "failed", err.Error()
@@ -105,7 +108,39 @@ nothing and exits non-zero when a copy is missing, corrupt or the wrong length.`
 	cmd.Flags().StringVarP(&project, "project", "p", "", "only projects whose slug contains this text")
 	cmd.Flags().BoolVar(&verify, "verify", false, "check every archived copy against the index instead of archiving; changes nothing")
 	cmd.Flags().BoolVar(&unforget, "unforget", false, "clear a prior 'skit forget' tombstone for the named session(s) and archive them again")
+	cmd.Flags().StringVar(&fromPath, "from", "", "import sessions from another machine's .sessionkit, .claude, or antigravity directory")
+	cmd.Flags().StringVar(&origin, "origin", "", "machine name recorded for imported sessions (e.g. air, mbp-1, joseph)")
 	return cmd
+}
+
+func runImportFrom(cmd *cobra.Command, a *archive.Archive, fromPath string, opt archive.Options) error {
+	results, err := a.ImportFrom(fromPath, opt)
+	if err != nil {
+		return err
+	}
+	counts := map[string]int{}
+	for _, res := range results {
+		counts[res.Action]++
+		if !jsonWanted(cmd) {
+			fmt.Fprintf(cmd.OutOrStdout(), "  %-9s %s  %-40s %5d records  %s\n", res.Action, short(res.ID), truncate(res.Project, 40), res.Records, humanBytes(res.Bytes))
+			for _, k := range res.Kept {
+				fmt.Fprintf(cmd.OutOrStdout(), "            kept earlier copy: %s\n", k)
+			}
+		}
+	}
+	if jsonWanted(cmd) {
+		if results == nil {
+			results = []archive.Result{}
+		}
+		if err := writeJSON(cmd.OutOrStdout(), results); err != nil {
+			return err
+		}
+		return failedSome(counts["failed"], len(results))
+	}
+	c, _ := a.Store.Counts()
+	fmt.Fprintf(cmd.OutOrStdout(), "\n%d archived, %d updated, %d unchanged, %d failed · index: %d sessions, %d segments, %s\n",
+		counts["archived"], counts["updated"], counts["unchanged"], counts["failed"], c.Sessions, c.Segments, humanBytes(c.Bytes))
+	return failedSome(counts["failed"], len(results))
 }
 
 // runVerify prints the state of the archived copies and fails when any is not ok.

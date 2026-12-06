@@ -29,19 +29,38 @@ func ValidHarness(h string) bool {
 	return h == "" || h == transcript.HarnessClaude || h == transcript.HarnessAntigravity
 }
 
+// ListOptions controls narrowing and deduplication in ListFiltered.
+type ListOptions struct {
+	Project           string
+	Harness           string
+	Origin            string
+	IncludeSuperseded bool
+	UseIndex          bool
+	Limit             int
+	Warn              func(error)
+}
+
 // List merges the sessions on disk with those that exist only in the archive,
 // most recent activity first. With useIndex, summaries of unchanged sessions
 // come from the index and new ones are indexed; without it every transcript
 // is parsed and nothing is written.
 func (a *Archive) List(rep *catalog.Report, project string, useIndex bool, limit int, warn func(error)) ([]ListRow, error) {
-	return a.ListWithHarness(rep, project, "", useIndex, limit, warn)
+	return a.ListFiltered(rep, ListOptions{Project: project, UseIndex: useIndex, Limit: limit, Warn: warn})
 }
 
 // ListWithHarness is List narrowed to one harness when harness is non-empty.
 func (a *Archive) ListWithHarness(rep *catalog.Report, project, harness string, useIndex bool, limit int, warn func(error)) ([]ListRow, error) {
+	return a.ListFiltered(rep, ListOptions{Project: project, Harness: harness, UseIndex: useIndex, Limit: limit, Warn: warn})
+}
+
+// ListFiltered lists sessions matching opt, hiding superseded duplicate pulls
+// unless opt.IncludeSuperseded is set (#15).
+func (a *Archive) ListFiltered(rep *catalog.Report, opt ListOptions) ([]ListRow, error) {
+	project, harness, useIndex, limit, warn := opt.Project, opt.Harness, opt.UseIndex, opt.Limit, opt.Warn
 	if !ValidHarness(harness) {
 		return nil, fmt.Errorf("unknown harness %q (one of: claude, antigravity)", harness)
 	}
+	wantOrigin := strings.ToLower(strings.TrimSpace(opt.Origin))
 	forgotten := a.ForgottenSet()
 	rep = rep.Without(forgotten)
 	match := func(slug string) bool {
@@ -53,23 +72,32 @@ func (a *Archive) ListWithHarness(rep *catalog.Report, project, harness string, 
 		}
 		return harness == "" || h == harness
 	}
+	matchOrigin := func(origin string) bool {
+		return wantOrigin == "" || strings.ToLower(origin) == wantOrigin
+	}
 	var rows []ListRow
 	onDisk := map[string]bool{}
+	reconcileNeeded := false
 	for _, l := range rep.Sessions() {
 		if l.File.Kind != "main" {
 			continue
 		}
 		onDisk[l.File.ID] = true
-		if !match(l.Project.Slug) || !matchHarness(l.File.Harness) {
+		if !matchHarness(l.File.Harness) {
 			continue
 		}
 		var sum stats.Summary
 		var err error
 		if useIndex {
-			sum, _, err = a.Summary(l)
+			var fresh bool
+			sum, fresh, err = a.Summary(l)
+			if !fresh && sum.Recovered {
+				reconcileNeeded = true
+			}
 		} else {
 			var s *transcript.Session
 			if s, err = catalog.LoadSession(l); err == nil {
+				s.OriginHost = resolveOriginHost(a.Home, "", s.OriginHost, nil)
 				s.ApplyPricing(a.pricing())
 				sum = stats.Compute(s, l.Project.Slug, stats.Options{Pricing: a.pricing()})
 			}
@@ -80,6 +108,9 @@ func (a *Archive) ListWithHarness(rep *catalog.Report, project, harness string, 
 			}
 			continue
 		}
+		if !match(sum.Project) || !matchOrigin(sum.OriginHost) {
+			continue
+		}
 		rows = append(rows, ListRow{Summary: sum})
 	}
 	archived, err := a.Store.Sessions()
@@ -87,23 +118,36 @@ func (a *Archive) ListWithHarness(rep *catalog.Report, project, harness string, 
 		return nil, err
 	}
 	for _, r := range archived {
-		if !r.Archived() || forgotten[r.ID] || onDisk[r.ID] || !match(r.Project) || !matchHarness(r.Harness) {
+		if !r.Archived() || forgotten[r.ID] || onDisk[r.ID] || !matchHarness(r.Harness) {
 			continue
 		}
 		var sum stats.Summary
 		if useIndex && r.Schema < store.IndexedVersion {
 			if s, _, loadErr := a.Load(r.ID); loadErr == nil {
+				s.OriginHost = resolveOriginHost(a.Home, "", s.OriginHost, &r)
 				sum = stats.Compute(s, r.Project, stats.Options{Pricing: a.pricing()})
+				r.Project = sum.Project
+				r.OriginHost = sum.OriginHost
+				r.Recovered = sum.Recovered
 				if b, mErr := json.Marshal(sum); mErr == nil {
 					r.Summary = b
 					r.Schema = store.IndexedVersion
 					_ = a.Store.UpsertSummary(r)
 					_ = a.Store.ReplaceArtifacts(r.ID, deriveArtifactRows(s, "", filepath.Join(filepath.Dir(r.ArchivePath), r.ID, "artifacts")))
 				}
+				if sum.Recovered {
+					reconcileNeeded = true
+				}
 			}
 		}
 		if sum.ID == "" && json.Unmarshal(r.Summary, &sum) != nil {
 			continue
+		}
+		if sum.OriginHost == "" && r.OriginHost != "" {
+			sum.OriginHost = r.OriginHost
+		}
+		if r.SupersededBy != "" {
+			sum.SupersededBy = r.SupersededBy
 		}
 		if sum.Harness == "" {
 			sum.Harness = r.Harness
@@ -111,7 +155,28 @@ func (a *Archive) ListWithHarness(rep *catalog.Report, project, harness string, 
 				sum.Harness = transcript.HarnessClaude
 			}
 		}
+		if !match(sum.Project) || !matchOrigin(sum.OriginHost) {
+			continue
+		}
 		rows = append(rows, ListRow{Summary: sum, ArchivedOnly: true})
+	}
+	if useIndex && reconcileNeeded {
+		if supMap, rErr := a.ReconcileSuperseded(); rErr == nil && len(supMap) > 0 {
+			for i := range rows {
+				if sup, ok := supMap[rows[i].ID]; ok {
+					rows[i].SupersededBy = sup
+				}
+			}
+		}
+	}
+	if !opt.IncludeSuperseded {
+		filtered := rows[:0]
+		for _, row := range rows {
+			if row.SupersededBy == "" {
+				filtered = append(filtered, row)
+			}
+		}
+		rows = filtered
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].LastAt.After(rows[j].LastAt) })
 	// Cross-link ChildSessionIDs across every known session whose ParentSessionID names another (#6).

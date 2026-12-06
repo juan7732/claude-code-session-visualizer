@@ -11,7 +11,8 @@ import (
 )
 
 func newList() *cobra.Command {
-	var project, harness string
+	var project, harness, origin string
+	var includeSuperseded bool
 	var limit int
 	cmd := &cobra.Command{
 		Use:   "list",
@@ -32,7 +33,15 @@ the title.`,
 				return err
 			}
 			defer a.Close()
-			rows, err := a.ListWithHarness(rep, project, harness, cacheWanted(cmd), limit, func(err error) { fmt.Fprintln(cmd.ErrOrStderr(), "skit:", err) })
+			rows, err := a.ListFiltered(rep, archive.ListOptions{
+				Project:           project,
+				Harness:           harness,
+				Origin:            origin,
+				IncludeSuperseded: includeSuperseded,
+				UseIndex:          cacheWanted(cmd),
+				Limit:             limit,
+				Warn:              func(err error) { fmt.Fprintln(cmd.ErrOrStderr(), "skit:", err) },
+			})
 			if err != nil {
 				return err
 			}
@@ -43,6 +52,9 @@ the title.`,
 			fmt.Fprintf(w, "%-8s  %-16s %8s %5s %7s %5s %7s %7s  %s\n", "ID", "LAST ACTIVITY", "DURATION", "TURNS", "ACTIONS", "TOOLS", "OUT TOK", "API EQ", "TITLE")
 			for _, r := range rows {
 				title := truncate(r.Title, 50)
+				if r.Recovered {
+					title += "  [recovered]"
+				}
 				if r.ArchivedOnly {
 					title += "  (archived; source gone)"
 				}
@@ -61,6 +73,8 @@ the title.`,
 	}
 	cmd.Flags().StringVarP(&project, "project", "p", "", "only projects whose slug contains this text")
 	cmd.Flags().StringVar(&harness, "harness", "", "only sessions from this harness: claude or antigravity")
+	cmd.Flags().StringVar(&origin, "origin", "", "only sessions originating on this machine (e.g. mbp-1, air)")
+	cmd.Flags().BoolVar(&includeSuperseded, "include-superseded", false, "include duplicate/subset teleport pulls superseded by a fuller copy")
 	cmd.Flags().IntVarP(&limit, "limit", "n", 0, "stop after this many sessions (0 = all)")
 	return cmd
 }

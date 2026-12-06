@@ -21,6 +21,18 @@ setup:
 build:
     CGO_ENABLED=0 go build -trimpath -ldflags "{{ldflags}}" -o bin/skit ./cmd/skit
 
+# Cross-compile the skitd vault daemon for Raspberry Pi 5 (Linux ARM64, static)
+build-skitd-pi:
+    CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "{{ldflags}}" -o bin/skitd-linux-arm64 ./cmd/skitd
+
+# Build the linux/arm64 skitd container image locally
+skitd-image image="git.jojos.local/juan7732/skitd" tag=version:
+    docker buildx build --platform linux/arm64 --build-arg VERSION={{version}} -f cmd/skitd/Dockerfile -t {{image}}:{{tag}} --load .
+
+# Build and push the linux/arm64 skitd image to a registry (default: Forgejo on jojo-3)
+skitd-push image="git.jojos.local/juan7732/skitd" tag=version:
+    docker buildx build --platform linux/arm64 --build-arg VERSION={{version}} -f cmd/skitd/Dockerfile -t {{image}}:{{tag}} --push .
+
 # Install skit to $GOBIN (default ~/go/bin)
 install:
     CGO_ENABLED=0 go install -trimpath -ldflags "{{ldflags}}" ./cmd/skit

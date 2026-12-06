@@ -41,6 +41,7 @@ func (s *Server) routes(w http.ResponseWriter, _ *http.Request) {
 			"GET /v0/sessions/{id}/artifacts", "GET /v0/sessions/{id}/artifacts/{name}?raw=1", "GET /v0/artifacts?session=&project=&kind=&q=",
 			"GET /v0/sessions/{id}/annotations", "PATCH /v0/sessions/{id}/annotations", "GET /v0/annotations", "GET /v0/claude?root=", "GET /v0/antigravity?root=", "GET /v0/primitives?kind=&name=&days=&unused=1&root=",
 			"GET /v0/search?q=&mode=&limit=&harness=&project=&session=&kind=&tools=&prefix=&all=&min_cosine=&min_z=", "POST /v0/archive", "GET /v0/archive/verify?id=",
+			"GET /v0/sync", "POST /v0/sync",
 		},
 	})
 }
@@ -82,7 +83,15 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	rows, err := s.Archive.ListWithHarness(rep, r.URL.Query().Get("project"), harness, true, limit, func(err error) { s.Logf("list: %v", err) })
+	rows, err := s.Archive.ListFiltered(rep, archive.ListOptions{
+		Project:           r.URL.Query().Get("project"),
+		Harness:           harness,
+		Origin:            r.URL.Query().Get("origin"),
+		IncludeSuperseded: r.URL.Query().Get("include_superseded") == "1",
+		UseIndex:          true,
+		Limit:             limit,
+		Warn:              func(err error) { s.Logf("list: %v", err) },
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

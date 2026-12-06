@@ -61,10 +61,17 @@ type Session struct {
 	WinningConversationID string `json:"winning_conversation_id,omitempty"`
 	// ParentSessionID is the session this transcript resumed or forked from;
 	// ChildSessionIDs are sessions that resumed or forked from this one (#6).
-	ParentSessionID string          `json:"parent_session_id,omitempty"`
-	ChildSessionIDs []string        `json:"child_session_ids,omitempty"`
-	BrainDir        string          `json:"-"`
-	SwarmPlanRaw    json.RawMessage `json:"-"`
+	ParentSessionID string   `json:"parent_session_id,omitempty"`
+	ChildSessionIDs []string `json:"child_session_ids,omitempty"`
+	// Recovered is true when the transcript was reconstructed from a server pull
+	// (e.g. a `teleported-from` record, #15). OriginHost names the machine where
+	// it ran when inferred or imported from another host.
+	Recovered         bool            `json:"recovered,omitempty"`
+	OriginHost        string          `json:"origin_host,omitempty"`
+	InferredCwd       string          `json:"inferred_cwd,omitempty"`
+	TeleportedIntoCwd string          `json:"teleported_into_cwd,omitempty"`
+	BrainDir          string          `json:"-"`
+	SwarmPlanRaw      json.RawMessage `json:"-"`
 
 	sessionIDsSeen   []string `json:"-"`
 	explicitParentID string   `json:"-"`

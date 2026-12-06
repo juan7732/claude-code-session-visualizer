@@ -13,6 +13,7 @@ import (
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/pricing"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/service"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/store"
+	skitsync "github.com/juan7732/claude-code-session-visualizer/sessionkit/sync"
 )
 
 // doctorReport is what `skit doctor --json` prints: the catalog report plus
@@ -24,6 +25,8 @@ type doctorReport struct {
 	Meaning meaningReport `json:"meaning"`
 	// Pricing describes ~/.sessionkit/pricing.json (ADR 0003).
 	Pricing pricing.Status `json:"pricing"`
+	// Sync describes optional skitd vault configuration (ADR 0013).
+	Sync *skitsync.StatusReport `json:"sync,omitempty"`
 }
 
 type archiverReport struct {
@@ -81,18 +84,31 @@ how much of the indexed text has vectors ('skit embed').`,
 			ar := inspectArchiver(rep)
 			var meaning meaningReport
 			var pr pricing.Status
+			var syncRep *skitsync.StatusReport
 			if dir, err := home.Dir(); err == nil {
 				meaning = inspectMeaning(dir)
 				pr = pricing.Inspect(home.PricingPath(dir))
+				if _, statErr := os.Stat(home.DBPath(dir)); statErr == nil {
+					if a, oErr := archive.OpenAt(dir); oErr == nil {
+						if sr, sErr := skitsync.Status(a); sErr == nil && sr.Configured {
+							syncRep = &sr
+						}
+						a.Close()
+					}
+				}
 			}
 			if jsonWanted(cmd) {
-				return writeJSON(cmd.OutOrStdout(), doctorReport{Report: rep, Archiver: ar, Meaning: meaning, Pricing: pr})
+				return writeJSON(cmd.OutOrStdout(), doctorReport{Report: rep, Archiver: ar, Meaning: meaning, Pricing: pr, Sync: syncRep})
 			}
 			printDoctor(cmd.OutOrStdout(), rep)
 			if rep.Exists || rep.AntigravityExists {
 				printPricing(cmd.OutOrStdout(), pr)
 				printArchiver(cmd.OutOrStdout(), ar)
 				printMeaning(cmd.OutOrStdout(), meaning)
+				if syncRep != nil {
+					fmt.Fprintf(cmd.OutOrStdout(), "Vault sync         %s (device %s, enabled=%v, pull_days=%d)\n",
+						syncRep.URL, syncRep.Device, syncRep.Enabled, syncRep.PullDays)
+				}
 			}
 			return nil
 		},

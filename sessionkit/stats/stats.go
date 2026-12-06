@@ -35,6 +35,12 @@ type Summary struct {
 	WinningConversationID string   `json:"winning_conversation_id,omitempty"`
 	ParentSessionID       string   `json:"parent_session_id,omitempty"`
 	ChildSessionIDs       []string `json:"child_session_ids,omitempty"`
+	OriginHost            string   `json:"origin_host,omitempty"`
+	Recovered             bool     `json:"recovered,omitempty"`
+	SupersededBy          string   `json:"superseded_by,omitempty"`
+	FirstMessageID        string   `json:"first_message_id,omitempty"`
+	MessageIDCount        int      `json:"message_id_count,omitempty"`
+	TeleportMsgIDs        []string `json:"teleport_msg_ids,omitempty"`
 
 	Prompts       int `json:"prompts"`
 	Turns         int `json:"turns"`                    // agent turns answering a prompt
@@ -164,12 +170,28 @@ func Compute(s *transcript.Session, project string, opt Options) Summary {
 	if harness == "" {
 		harness = transcript.HarnessClaude
 	}
+	if s.Recovered && s.InferredCwd != "" {
+		if slug := transcript.ProjectSlugForCwd(s.InferredCwd); slug != "" {
+			project = slug
+		}
+	}
+	msgIDs := s.MessageIDs()
+	firstMsgID := ""
+	if len(msgIDs) > 0 {
+		firstMsgID = msgIDs[0]
+	}
+	var teleportMsgIDs []string
+	if s.Recovered && len(msgIDs) > 0 {
+		teleportMsgIDs = msgIDs
+	}
 	sum := Summary{
 		ID: s.ID, Harness: harness, Path: s.Path, Project: project, Title: s.DisplayTitle(), Slug: s.Slug, Cwd: s.Cwd, Cwds: s.Cwds,
 		GitBranch: s.GitBranch, Versions: s.Versions, FirstAt: s.FirstAt, LastAt: s.LastAt,
 		Duration: FormatDuration(s.Duration()), Partial: s.Partial,
 		BattleID: s.BattleID, WinningConversationID: s.WinningConversationID,
 		ParentSessionID: s.ParentSessionID, ChildSessionIDs: s.ChildSessionIDs,
+		OriginHost: s.OriginHost, Recovered: s.Recovered,
+		FirstMessageID: firstMsgID, MessageIDCount: len(msgIDs), TeleportMsgIDs: teleportMsgIDs,
 		Prompts: t.Prompts, Turns: t.Turns, SystemTurns: t.SystemTurns, InferredTurns: t.InferredTurns, Requests: t.Requests, ToolCalls: t.ToolCalls, ToolErrors: t.ToolErrors,
 		Unpaired: t.UnpairedToolUses, Images: t.Images, Compactions: t.Compactions, APIErrors: t.APIErrors,
 		Subagents: t.Subagents, Branches: s.Branches, Usage: t.Usage, PRLinks: s.PRLinks,

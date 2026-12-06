@@ -155,6 +155,104 @@ func Delete(home, id string) (bool, error) {
 	return true, replace(Path(home), append(b, '\n'))
 }
 
+// Merge combines incoming session annotations into <home>/annotations.json
+// additively: tags are unioned, notes are merged with last-writer-wins on
+// UpdatedAt (keeping non-empty local notes on ties), and Pinned follows the
+// newer UpdatedAt (or true on ties). Returns the number of sessions updated.
+func Merge(home string, incoming map[string]Annotation) (int, error) {
+	if len(incoming) == 0 {
+		return 0, nil
+	}
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return 0, err
+	}
+	unlock, err := lock(home)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
+	all, err := All(home)
+	if err != nil {
+		return 0, err
+	}
+	changed := 0
+	for id, inc := range incoming {
+		inc = normal(inc)
+		if !inc.Pinned && len(inc.Tags) == 0 && len(inc.Notes) == 0 {
+			continue
+		}
+		cur, had := all[id]
+		if !had {
+			all[id] = inc
+			changed++
+			continue
+		}
+		cur = normal(cur)
+		merged := Annotation{
+			Pinned:    cur.Pinned || inc.Pinned,
+			Notes:     map[string]string{},
+			UpdatedAt: cur.UpdatedAt,
+		}
+		if inc.UpdatedAt.After(cur.UpdatedAt) {
+			merged.Pinned = inc.Pinned
+			merged.UpdatedAt = inc.UpdatedAt
+		}
+		tagSet := map[string]bool{}
+		for _, t := range cur.Tags {
+			tagSet[t] = true
+		}
+		for _, t := range inc.Tags {
+			if t = strings.ToLower(strings.TrimSpace(t)); t != "" {
+				tagSet[t] = true
+			}
+		}
+		for t := range tagSet {
+			merged.Tags = append(merged.Tags, t)
+		}
+		sort.Strings(merged.Tags)
+		for k, v := range cur.Notes {
+			merged.Notes[k] = v
+		}
+		for k, v := range inc.Notes {
+			if strings.TrimSpace(v) == "" {
+				continue
+			}
+			if _, exists := merged.Notes[k]; !exists || inc.UpdatedAt.After(cur.UpdatedAt) {
+				merged.Notes[k] = v
+			}
+		}
+		if !annotationsEqual(cur, merged) {
+			all[id] = merged
+			changed++
+		}
+	}
+	if changed == 0 {
+		return 0, nil
+	}
+	b, err := json.MarshalIndent(all, "", "  ")
+	if err != nil {
+		return 0, err
+	}
+	return changed, replace(Path(home), append(b, '\n'))
+}
+
+func annotationsEqual(a, b Annotation) bool {
+	if a.Pinned != b.Pinned || len(a.Tags) != len(b.Tags) || len(a.Notes) != len(b.Notes) {
+		return false
+	}
+	for i := range a.Tags {
+		if a.Tags[i] != b.Tags[i] {
+			return false
+		}
+	}
+	for k, v := range a.Notes {
+		if b.Notes[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
 // lock takes the cross-process lock on the annotations of a skit home.
 func lock(home string) (unlock func(), err error) {
 	f, err := os.OpenFile(Path(home)+".lock", os.O_CREATE|os.O_RDWR, 0o600)

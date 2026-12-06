@@ -19,7 +19,7 @@ import (
 )
 
 // SchemaVersion is bumped with every migration.
-const SchemaVersion = 10
+const SchemaVersion = 11
 
 // IndexedVersion is bumped whenever what a session's summary or segments hold
 // changes: by a schema that gives them new columns, or by the parser reading
@@ -40,8 +40,9 @@ const SchemaVersion = 10
 // 13 adds inferred resumed-session turn boundaries, parent/child session
 // lineage (#6), and file-touch segment search (#5); 14 adds per-hour active
 // time splits for day-by-day and hourly cadence (#24) and external Antigravity
-// image resolution (#22).
-const IndexedVersion = 14
+// image resolution (#22); 15 adds teleported-from action coalescing by
+// message.id, inferred project/origin_host, and subset pull deduplication (#15).
+const IndexedVersion = 15
 
 // Store is an open index.
 type Store struct {
@@ -230,6 +231,16 @@ func (s *Store) migrate() error {
 		}
 		version = 10
 	}
+	if version == 10 {
+		// v11: multi-machine origin attribution, recovered flag, and duplicate
+		// teleport pull superseding (issue #15).
+		if _, err := tx.Exec(`ALTER TABLE sessions ADD COLUMN origin_host TEXT NOT NULL DEFAULT '';
+			ALTER TABLE sessions ADD COLUMN recovered INTEGER NOT NULL DEFAULT 0;
+			ALTER TABLE sessions ADD COLUMN superseded_by TEXT NOT NULL DEFAULT '';`); err != nil {
+			return err
+		}
+		version = 11
+	}
 	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, SchemaVersion)); err != nil {
 		return err
 	}
@@ -263,7 +274,10 @@ CREATE TABLE sessions(
   schema         INTEGER NOT NULL DEFAULT 1, -- IndexedVersion that produced the summary and segments
   archive_size   INTEGER NOT NULL DEFAULT 0, -- size of the raw copy on disk after the last write (0: unknown)
   archive_tail   TEXT NOT NULL DEFAULT '',   -- sha256 of the source bytes just before archived_bytes
-  archived_fp    TEXT NOT NULL DEFAULT ''    -- source fingerprint the raw copy was made from
+  archived_fp    TEXT NOT NULL DEFAULT '',   -- source fingerprint the raw copy was made from
+  origin_host    TEXT NOT NULL DEFAULT '',   -- machine where the session originated (mbp-1, air, joseph...)
+  recovered      INTEGER NOT NULL DEFAULT 0, -- 1 when reconstructed from a server pull (teleported-from)
+  superseded_by  TEXT NOT NULL DEFAULT ''    -- canonical session id when this row is an earlier/duplicate pull
 );
 CREATE INDEX sessions_last_at ON sessions(last_at);
 CREATE TABLE segments(
@@ -407,7 +421,10 @@ type SessionRow struct {
 	// ArchivedFP is the source fingerprint the raw copy was made from. The
 	// source_* columns are refreshed by list's cache too, so they cannot say
 	// whether the copy is current; this can.
-	ArchivedFP string
+	ArchivedFP   string
+	OriginHost   string
+	Recovered    bool
+	SupersededBy string
 }
 
 // Archived reports whether a raw copy exists for the row.
@@ -442,14 +459,18 @@ func (s *Store) UpsertSummary(r SessionRow) error {
 	}
 	_, err := s.db.Exec(`
 INSERT INTO sessions(id, harness, project, source_path, source_size, source_mtime, source_sub, records, first_at, last_at, title,
-                     owner_account, owner_org, summary, indexed_at, schema)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                     owner_account, owner_org, summary, indexed_at, schema, origin_host, recovered, superseded_by)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET harness=excluded.harness, project=excluded.project, source_path=excluded.source_path, source_size=excluded.source_size,
   source_mtime=excluded.source_mtime, source_sub=excluded.source_sub, records=excluded.records, first_at=excluded.first_at,
   last_at=excluded.last_at, title=excluded.title, owner_account=excluded.owner_account, owner_org=excluded.owner_org,
-  summary=excluded.summary, indexed_at=excluded.indexed_at, schema=excluded.schema`,
+  summary=excluded.summary, indexed_at=excluded.indexed_at, schema=excluded.schema,
+  origin_host=CASE WHEN excluded.origin_host <> '' THEN excluded.origin_host ELSE sessions.origin_host END,
+  recovered=CASE WHEN excluded.recovered <> 0 THEN excluded.recovered ELSE sessions.recovered END,
+  superseded_by=excluded.superseded_by`,
 		r.ID, harness, r.Project, r.SourcePath, r.SourceSize, r.SourceMtime, r.SourceSub, r.Records, timeText(r.FirstAt), timeText(r.LastAt),
-		r.Title, r.OwnerAccount, r.OwnerOrg, string(r.Summary), time.Now().UTC().Format(time.RFC3339Nano), schema)
+		r.Title, r.OwnerAccount, r.OwnerOrg, string(r.Summary), time.Now().UTC().Format(time.RFC3339Nano), schema,
+		r.OriginHost, boolInt(r.Recovered), r.SupersededBy)
 	return err
 }
 
@@ -509,22 +530,23 @@ func (s *Store) SetArchive(id string, a ArchiveState) error {
 
 const sessionCols = `id, harness, project, source_path, source_size, source_mtime, source_sub, records, first_at, last_at, title,
  owner_account, owner_org, summary, indexed_at, archive_path, archived_bytes, debug, archived_at, schema,
- archive_size, archive_tail, archived_fp`
+ archive_size, archive_tail, archived_fp, origin_host, recovered, superseded_by`
 
 func scanSession(sc interface{ Scan(...any) error }) (SessionRow, error) {
 	var r SessionRow
 	var first, last, indexed, archived sql.NullString
 	var summary string
-	var debug int
+	var debug, recovered int
 	err := sc.Scan(&r.ID, &r.Harness, &r.Project, &r.SourcePath, &r.SourceSize, &r.SourceMtime, &r.SourceSub, &r.Records, &first, &last, &r.Title,
 		&r.OwnerAccount, &r.OwnerOrg, &summary, &indexed, &r.ArchivePath, &r.ArchivedBytes, &debug, &archived, &r.Schema,
-		&r.ArchiveSize, &r.ArchiveTail, &r.ArchivedFP)
+		&r.ArchiveSize, &r.ArchiveTail, &r.ArchivedFP, &r.OriginHost, &recovered, &r.SupersededBy)
 	if err != nil {
 		return r, err
 	}
 	r.Summary = json.RawMessage(summary)
 	r.FirstAt, r.LastAt, r.IndexedAt, r.ArchivedAt = parseTime(first), parseTime(last), parseTime(indexed), parseTime(archived)
 	r.KeepsRequests = debug != 0
+	r.Recovered = recovered != 0
 	return r, nil
 }
 

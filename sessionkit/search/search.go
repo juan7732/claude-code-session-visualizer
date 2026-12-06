@@ -105,6 +105,8 @@ func (opt Options) filter() (conds []string, args []any, err error) {
 	if opt.Session != "" {
 		conds = append(conds, "g.session = ?")
 		args = append(args, opt.Session)
+	} else {
+		conds = append(conds, "s.superseded_by = ''")
 	}
 	if opt.Project != "" {
 		conds = append(conds, "instr(lower(s.project), lower(?)) > 0")

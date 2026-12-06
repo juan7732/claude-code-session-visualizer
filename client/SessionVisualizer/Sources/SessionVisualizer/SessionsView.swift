@@ -77,9 +77,20 @@ struct SessionsView: View {
 
     private func chips(_ projects: [(cwd: String, count: Int)]) -> some View {
         @Bindable var window = window
+        let origins = window.origins(in: store)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 10) {
                 HarnessFilterBar(selection: $window.filterHarness)
+                if origins.count > 1 {
+                    HStack(spacing: 4) {
+                        Chip(title: "All Macs", on: window.filterOrigin == nil) { window.filterOrigin = nil }
+                        ForEach(origins, id: \.host) { item in
+                            Chip(title: "\(item.host) \(item.count)", on: window.filterOrigin == item.host) {
+                                window.filterOrigin = window.filterOrigin == item.host ? nil : item.host
+                            }
+                        }
+                    }
+                }
                 Spacer(minLength: 12)
                 Menu {
                     Picker("Order", selection: $sort) {
@@ -112,7 +123,7 @@ struct SessionsView: View {
 
     private func footline(_ count: Int, _ projects: Int) -> String {
         let sessions = count == 1 ? "1 session" : "\(count) sessions"
-        return window.filterProject == nil && window.filterTag == nil && window.filterHarness == .all
+        return window.filterProject == nil && window.filterTag == nil && window.filterOrigin == nil && window.filterHarness == .all
             ? "\(sessions) in \(projects) project\(projects == 1 ? "" : "s")"
             : sessions
     }
@@ -163,6 +174,14 @@ private struct SessionRow: View {
                     .help(note.pinned ? "Unpin" : "Pin")
                     Text(session.title).font(.system(size: 13.5, weight: .medium)).lineLimit(1)
                     HarnessBadge(harness: session.harness, compact: true)
+                    if session.recovered == true {
+                        Badge(text: "recovered", color: palette.ctx)
+                            .help("Recovered from a teleported server transcript")
+                    }
+                    if let host = session.originHost, !host.isEmpty, window.origins(in: store).count > 1 || session.recovered == true {
+                        Badge(text: host, color: palette.muted)
+                            .help("Originated on \(host)")
+                    }
                     if let bid = session.battleId, !bid.isEmpty {
                         let won = session.winningConversationId == session.id
                         Badge(text: won ? "★ Battle" : "⚔ Battle", color: won ? palette.ok : palette.plug)

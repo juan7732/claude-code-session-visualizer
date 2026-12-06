@@ -139,6 +139,8 @@ public struct SessionSummary: Codable, Sendable, Equatable, Identifiable {
     public var winningConversationId: String?
     public var parentSessionId: String?
     public var childSessionIds: [String]?
+    public var originHost: String?
+    public var recovered: Bool?
 
     public var prompts: Int
     public var turns: Int
@@ -206,6 +208,8 @@ public struct SessionSummary: Codable, Sendable, Equatable, Identifiable {
         case winningConversationId = "winning_conversation_id"
         case parentSessionId = "parent_session_id"
         case childSessionIds = "child_session_ids"
+        case originHost = "origin_host"
+        case recovered
         case prompts
         case turns
         case systemTurns = "system_turns"

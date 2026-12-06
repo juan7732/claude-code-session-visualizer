@@ -125,10 +125,11 @@ func TestMigrateFromV4KeepsEverything(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Schema 4 is the latest schema without what v5..v10 added.
+	// Schema 4 is the latest schema without what v5..v11 added.
 	v4 := strings.Replace(strings.TrimSuffix(schemaLatest, schemaVectors+schemaFiles+schemaPrimitives+schemaArtifacts), "text    TEXT NOT NULL,\n  chunked INTEGER NOT NULL DEFAULT 0  -- 1 once its chunks are written (possibly none: nothing worth a vector)\n", "text    TEXT NOT NULL\n", 1)
 	v4 = strings.Replace(v4, "  harness        TEXT NOT NULL DEFAULT 'claude',\n", "", 1)
-	if strings.Contains(v4, "chunked") || strings.Contains(v4, "vectors") || strings.Contains(v4, "files(") || strings.Contains(v4, "harness") || strings.Contains(v4, "artifacts(") {
+	v4 = strings.Replace(v4, "  archived_fp    TEXT NOT NULL DEFAULT '',   -- source fingerprint the raw copy was made from\n  origin_host    TEXT NOT NULL DEFAULT '',   -- machine where the session originated (mbp-1, air, joseph...)\n  recovered      INTEGER NOT NULL DEFAULT 0, -- 1 when reconstructed from a server pull (teleported-from)\n  superseded_by  TEXT NOT NULL DEFAULT ''    -- canonical session id when this row is an earlier/duplicate pull\n", "  archived_fp    TEXT NOT NULL DEFAULT ''    -- source fingerprint the raw copy was made from\n", 1)
+	if strings.Contains(v4, "chunked") || strings.Contains(v4, "vectors") || strings.Contains(v4, "files(") || strings.Contains(v4, "harness") || strings.Contains(v4, "artifacts(") || strings.Contains(v4, "origin_host") {
 		t.Fatal("the test's schema 4 still has schema 5+ in it")
 	}
 	if _, err := db.Exec(v4 + `
