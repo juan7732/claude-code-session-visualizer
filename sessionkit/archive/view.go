@@ -309,6 +309,8 @@ func (a *Archive) loadSource(l catalog.Located, onlyIfHeld bool) (Resolved, erro
 		if err != nil {
 			return Resolved{}, err
 		}
+		row, _ := a.Store.Session(l.File.ID)
+		s.OriginHost = resolveOriginHost(a.Home, "", s.OriginHost, row)
 		s.ChildSessionIDs = a.ChildSessionIDs(s.ID)
 		s.ApplyPricing(pt)
 		return Resolved{Session: s, Project: l.Project.Slug, Pricing: pt}, nil

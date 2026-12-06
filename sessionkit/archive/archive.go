@@ -248,13 +248,14 @@ func (a *Archive) Ingest(l catalog.Located, opt Options) (Result, error) {
 		return res, err
 	}
 	// A reader has this session open and it has just been parsed again:
-	// have the answers it will ask for ready before it asks.
+	// have the answers it will ask for ready before it asks. Never mutate
+	// loaded.Session here: it may be shared with concurrent cache readers.
 	go loaded.warm()
 	s := loaded.Session
 	origin := resolveOriginHost(a.Home, opt.OriginHost, s.OriginHost, row)
-	s.OriginHost = origin
 	rel := loaded.Relations()
 	sum := stats.Compute(s, l.Project.Slug, stats.Options{Relations: rel, Pricing: a.pricing()})
+	sum.OriginHost = origin
 	res.Project = sum.Project
 	if row != nil && row.Archived() && row.ArchivePath != "" {
 		res.Path = row.ArchivePath
