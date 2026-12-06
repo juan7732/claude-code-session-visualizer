@@ -313,9 +313,19 @@ import Testing
         let rel = try decode(Relations.self, "relations-antigravity.json")
         #expect(rel.files.contains { $0.path.hasSuffix("/plan.md") && $0.writes == 1 })
         #expect(rel.handbacks.count == 1)
+        #expect(rel.focus.count == 1 && rel.focus.first?.focus == "Verifying unified session archive")
+        #expect(rel.chapters.count == 1 && rel.chapters.first?.title == "Verifying unified session archive")
 
         let archived = try decode([ArchiveResult].self, "archive-antigravity.json")
         #expect(archived.first?.id == doc.id && archived.first?.action == "archived")
+
+        let allArtifacts = try decode([ArtifactItem].self, "artifacts.json")
+        #expect(allArtifacts.count == 1 && allArtifacts[0].session == doc.id && allArtifacts[0].name == "plan.md")
+        #expect(allArtifacts[0].kind == "markdown" && allArtifacts[0].summary == "Unified verification plan" && allArtifacts[0].userFacing)
+        let sessionArtifacts = try decode([ArtifactItem].self, "session-artifacts.json")
+        #expect(sessionArtifacts == allArtifacts)
+        let planDoc = try decode(ArtifactContent.self, "artifact-plan.json")
+        #expect(planDoc.name == "plan.md" && planDoc.exists && planDoc.text == "# Unified Plan\n")
 
         let hits = try decode([SearchHit].self, "search-antigravity.json")
         #expect(!hits.isEmpty && hits.allSatisfy { $0.session == doc.id && $0.harness == "antigravity" })

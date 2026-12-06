@@ -142,11 +142,21 @@ nonisolated struct TimelineContent: Sendable, Equatable {
         var at: Date
     }
 
+    struct ChapterBar: Sendable, Equatable {
+        var index: Int
+        var title: String
+        var status: String
+        var startAction: Int
+        var from: Date
+        var to: Date
+    }
+
     var first: Date
     var last: Date
     /// Every moment something began or ended: what the axis is cut and scaled by.
     var moments: [Date]
     var turns: [TurnMark]
+    var chapters: [ChapterBar]
     var stretches: [Stretch]
     /// Actions that spoke to the human, and when.
     var said: [Stretch]
@@ -159,7 +169,8 @@ nonisolated struct TimelineContent: Sendable, Equatable {
     var starts: [(at: Date, action: Int)]
 
     static func == (a: TimelineContent, b: TimelineContent) -> Bool {
-        a.first == b.first && a.last == b.last && a.stretches == b.stretches && a.turns == b.turns && a.subagents == b.subagents && a.tasks == b.tasks
+        a.first == b.first && a.last == b.last && a.stretches == b.stretches && a.turns == b.turns
+            && a.chapters == b.chapters && a.subagents == b.subagents && a.tasks == b.tasks
     }
 
     init(model: SessionModel) {
@@ -205,6 +216,13 @@ nonisolated struct TimelineContent: Sendable, Equatable {
         (self.tasks, taskLanes) = Self.laned(tasks)
 
         compactions = doc.compactions.enumerated().map { Cut(index: $0.offset, at: $0.element.at) }
+        var chapterBars: [ChapterBar] = []
+        for ch in model.relations.chapters {
+            guard ch.startAction >= 0, let from = ch.startAt, let to = ch.endAt else { continue }
+            chapterBars.append(ChapterBar(index: ch.index, title: ch.title, status: ch.status, startAction: ch.startAction, from: from, to: max(from, to)))
+            moments += [from, max(from, to)]
+        }
+        chapters = chapterBars
         self.moments = moments.filter { $0 >= first && $0 <= last }
     }
 

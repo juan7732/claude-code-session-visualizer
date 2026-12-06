@@ -140,6 +140,10 @@ final class AppStore {
     private(set) var overviews: [String: Loadable<Overview>] = [:]
     /// The images of each opened session, as a list. Their pictures are kept by the view that draws them (`Pictures`).
     private(set) var images: [String: Loadable<[SessionImage]>] = [:]
+    /// Antigravity deliverables of each opened session (`brain/<id>/*`).
+    private(set) var sessionArtifacts: [String: Loadable<[ArtifactItem]>] = [:]
+    /// Cross-session Antigravity deliverables gallery (`GET /v0/artifacts`).
+    private(set) var artifactsGallery: Loadable<[ArtifactItem]>?
     /// The last thing that went wrong after the engine was ready (a failed pin, a failed refresh).
     var notice: String?
 
@@ -663,7 +667,7 @@ final class AppStore {
             // Dropped while it was being read again: nobody shows it any more.
             guard case .loaded = models[id] else { return }
             // What a view had asked for is asked for again: a view asks once, when it appears.
-            let hadTime = times[id] != nil, hadImages = images[id] != nil, hadStats = stats[id] != nil
+            let hadTime = times[id] != nil, hadImages = images[id] != nil, hadStats = stats[id] != nil, hadArtifacts = sessionArtifacts[id] != nil
             generations[id, default: 0] += 1
             models[id] = .loaded(model)
             used(id)
@@ -672,9 +676,11 @@ final class AppStore {
             compactionDetails[id] = nil
             times[id] = nil
             images[id] = nil
+            sessionArtifacts[id] = nil
             if hadTime { await loadTime(id) }
             if hadImages { await loadImages(id) }
             if hadStats { await loadStats(id) }
+            if hadArtifacts { await loadSessionArtifacts(id) }
         } catch {
             notice = "\(error)"
         }
@@ -704,6 +710,8 @@ final class AppStore {
             for key in primitives.keys { await loadPrimitives(days: key == 0 ? nil : key) }
         case .claude:
             await loadClaude()
+        case .artifacts:
+            await loadArtifactsGallery()
         case .sessions, .search, .now:
             break
         }
@@ -768,6 +776,41 @@ final class AppStore {
             result = .failed("\(error)")
         }
         if generations[id, default: 0] == generation { images[id] = result }
+    }
+
+    func loadSessionArtifacts(_ id: String) async {
+        if case .loaded = sessionArtifacts[id] { return }
+        let generation = generations[id, default: 0]
+        sessionArtifacts[id] = .loading
+        let result: Loadable<[ArtifactItem]>
+        do {
+            result = .loaded(try await client.sessionArtifacts(session: id))
+        } catch {
+            result = .loaded([])
+        }
+        if generations[id, default: 0] == generation { sessionArtifacts[id] = result }
+    }
+
+    func loadArtifactsGallery() async {
+        if artifactsGallery == nil { artifactsGallery = .loading }
+        do {
+            let list = try await client.artifacts()
+            if artifactsGallery != .loaded(list) { artifactsGallery = .loaded(list) }
+        } catch {
+            artifactsGallery = .failed("\(error)")
+        }
+    }
+
+    func readArtifact(session id: String, name: String) async -> Loadable<ArtifactContent> {
+        do {
+            return .loaded(try await client.artifact(session: id, name: name))
+        } catch {
+            return .failed("\(error)")
+        }
+    }
+
+    func readArtifactData(session id: String, name: String) async -> Data? {
+        try? await client.artifactData(session: id, name: name)
     }
 
     func loadTime(_ id: String) async {

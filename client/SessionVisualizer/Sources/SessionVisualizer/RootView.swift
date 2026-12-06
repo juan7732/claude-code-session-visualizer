@@ -73,6 +73,7 @@ struct RootView: View {
             case .claude: ClaudePage()
             case .now: NowPage()
             case .primitives: PrimitivesPage()
+            case .artifacts: ArtifactsPage()
             case .compare: ComparePage()
             }
         }
@@ -87,6 +88,7 @@ struct RootView: View {
         case .claude: "Claude"
         case .now: "Now"
         case .primitives: "Primitives"
+        case .artifacts: "Artifacts"
         case .compare: "Compare"
         }
     }
@@ -165,6 +167,7 @@ struct RootView: View {
         case .claude: "Claude"
         case .now: "Now"
         case .primitives: "Primitives"
+        case .artifacts: "Artifacts"
         case .compare: "Compare"
         case .session(let id): id == window.sessionID ? "the \(target.view.title)" : "the session you came from"
         }

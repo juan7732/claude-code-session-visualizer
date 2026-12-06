@@ -97,10 +97,22 @@ nonisolated struct ScoreLayout: Sendable {
         var label: LaidText
     }
 
+    struct ChapterMark: Sendable {
+        var index: Int
+        var startAction: Int
+        var status: String
+        var fromX: CGFloat
+        var toX: CGFloat
+        var label: LaidText
+        var tip: String
+    }
+
     var nodes: [Node] = []
     var edges: [CanvasLayout.Edge] = []
     var bands: [Band] = []
     var turns: [TurnMark] = []
+    var chapters: [ChapterMark] = []
+    var rulerHeight: CGFloat { chapters.isEmpty ? SC.ruler : SC.ruler + 20 }
     var rows: [Row] = []
     /// The line each file row's touches sit on.
     var fileLines: [(from: CGPoint, to: CGPoint)] = []
@@ -132,6 +144,7 @@ nonisolated struct ScoreLayout: Sendable {
                 moments += [run.firstAt, run.lastAt]
                 for entry in steps[sub.agentId] ?? [] { moments += [entry.at, entry.at.addingTimeInterval(entry.step.seconds)] }
             }
+            for edge in model.relations.swarm?.edges ?? [] { moments.append(edge.at) }
         }
         let axis = TimeAxis(moments: moments, pointsPerSecond: CGFloat(options.pointsPerSecond), band: SC.band, minStep: SC.minStep, maxStep: SC.maxStep)
         self.axis = axis
@@ -223,11 +236,15 @@ nonisolated struct ScoreLayout: Sendable {
         // Subagents: a strand on a row of its own, its steps along the bottom,
         // an arrow from the call that spawned it and one into the action that used it.
         let handbacks = Dictionary(model.relations.handbacks.map { ($0.agentId, $0) }, uniquingKeysWith: { a, _ in a })
+        var strandRect: [String: CGRect] = [:]
+        var spawnActions: [String: Int] = [:]
         for sub in runs {
             guard let run = sub.session, let lane = strandLanes.lanes[sub.agentId], strandRows.indices.contains(lane) else { continue }
             let top = strandRows[lane]
             let from = x(run.firstAt)
             let rect = CGRect(x: from, y: top + SC.strandTop, width: max(60, x(run.lastAt) - from), height: SC.strandHeight)
+            strandRect[sub.agentId] = rect
+            if let tid = sub.toolUseId, let call = model.toolsByID[tid] { spawnActions[sub.agentId] = call.action }
             let name = sub.meta?.description ?? sub.meta?.agentType ?? "subagent"
             let words = ["Subagent", sub.meta?.model, name, "\(run.actions.count) step\(run.actions.count == 1 ? "" : "s")"].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             nodes.append(Node(key: .subagent(sub.agentId), kind: .strand, rect: rect, symbol: "person.2.fill", tint: .warn,
@@ -247,6 +264,29 @@ nonisolated struct ScoreLayout: Sendable {
             if let back = handbacks[sub.agentId], let bar = barOf[back.action] {
                 let from = CGPoint(x: rect.maxX - 4, y: rect.minY), to = CGPoint(x: bar.minX + 4, y: bar.maxY)
                 edges.append(CanvasLayout.Edge(kind: .handback, from: from, to: to, control1: CGPoint(x: from.x, y: agent + SC.laneTop + 10), control2: CGPoint(x: to.x, y: top - 20), arrow: true))
+            }
+        }
+        if options.subagents, let swarm = model.relations.swarm {
+            for se in swarm.edges {
+                let ex = x(se.at)
+                if let fromID = se.fromAgentId, let toID = se.toAgentId, fromID != toID,
+                   let r1 = strandRect[fromID], let r2 = strandRect[toID] {
+                    let fx = min(max(ex, r1.minX + 4), r1.maxX - 4)
+                    let tx = min(max(ex, r2.minX + 4), r2.maxX - 4)
+                    let down = r1.midY < r2.midY
+                    let p1 = CGPoint(x: fx, y: down ? r1.maxY : r1.minY)
+                    let p2 = CGPoint(x: tx, y: down ? r2.minY : r2.maxY)
+                    edges.append(CanvasLayout.Edge(kind: .board, from: p1, to: p2,
+                                                   control1: CGPoint(x: fx, y: (p1.y + p2.y) / 2),
+                                                   control2: CGPoint(x: tx, y: (p1.y + p2.y) / 2), arrow: true))
+                } else if se.fromAgentId == nil, let toID = se.toAgentId, spawnActions[toID] != se.fromAction,
+                          let bar = barOf[se.fromAction], let r2 = strandRect[toID] {
+                    let fx = min(max(ex, bar.minX + 4), bar.maxX - 4)
+                    let tx = min(max(ex, r2.minX + 4), r2.maxX - 4)
+                    edges.append(CanvasLayout.Edge(kind: .board, from: CGPoint(x: fx, y: bar.maxY), to: CGPoint(x: tx, y: r2.minY),
+                                                   control1: CGPoint(x: fx, y: (bar.maxY + r2.minY) / 2),
+                                                   control2: CGPoint(x: tx, y: (bar.maxY + r2.minY) / 2), arrow: true))
+                }
             }
         }
 
@@ -292,6 +332,16 @@ nonisolated struct ScoreLayout: Sendable {
                               text: width >= 70 ? LaidText(words, font: CanvasFont.text, width: width - 36) : .empty,
                               tip: "Turn \(turn.index) · " + words))
             turns.append(TurnMark(turn: turn.index, x: from, label: LaidText("T\(turn.index)", font: CanvasFont.smallBold, width: 60)))
+        }
+
+        for ch in model.relations.chapters {
+            guard ch.startAction >= 0, let fromAt = ch.startAt, let toAt = ch.endAt else { continue }
+            let fx = x(fromAt), tx = max(fx + 16, x(toAt))
+            chapters.append(ChapterMark(
+                index: ch.index, startAction: ch.startAction, status: ch.status, fromX: fx, toX: tx,
+                label: LaidText(ch.title, font: CanvasFont.tiny, width: 220),
+                tip: "Chapter \(ch.index + 1) (\(ch.status)) · \(ch.title) · \(SessionModel.duration(ch.seconds))"
+            ))
         }
 
         for cut in axis.cuts {

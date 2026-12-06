@@ -8,19 +8,24 @@ nonisolated struct StripMetrics: Equatable, Sendable {
     /// Room at the right, so the last moment is not on the edge.
     static let trailing: CGFloat = 12
     static let ruler: CGFloat = 26
+    static let chapterRow: CGFloat = 20
     static let row: CGFloat = 34
 
+    var hasChapters: Bool
     var subagentLanes: Int
     var taskLanes: Int
     var hasContext: Bool
 
     init(content: TimelineContent, hasContext: Bool) {
+        hasChapters = !content.chapters.isEmpty
         subagentLanes = content.subagents.isEmpty ? 0 : min(4, content.subagentLanes)
         taskLanes = content.tasks.isEmpty ? 0 : min(4, content.taskLanes)
         self.hasContext = hasContext
     }
 
-    var you: CGFloat { Self.ruler }
+    var chapters: CGFloat { Self.ruler }
+    var chaptersHeight: CGFloat { hasChapters ? Self.chapterRow : 0 }
+    var you: CGFloat { chapters + chaptersHeight }
     var agent: CGFloat { you + Self.row }
     var subagents: CGFloat { agent + Self.row }
     var subagentsHeight: CGFloat { subagentLanes == 0 ? 0 : max(Self.row, CGFloat(subagentLanes) * 12 + 14) }
@@ -50,6 +55,14 @@ nonisolated struct StripMetrics: Equatable, Sendable {
     func hit(_ point: CGPoint, content: TimelineContent, axis: TimeAxis) -> NodeKey? {
         let x = point.x - Self.gutter
         guard x >= -6 else { return nil }
+        if hasChapters, point.y >= chapters, point.y < you {
+            if let hit = content.chapters.last(where: { ch in
+                let from = axis.x(ch.from)
+                return x >= from - 2 && x <= max(from + 8, axis.x(ch.to)) + 2
+            }) {
+                return .action(hit.startAction)
+            }
+        }
         if point.y >= you, point.y < agent {
             let near = content.turns.min { abs(axis.x($0.at) - x) < abs(axis.x($1.at) - x) }
             if let near, abs(axis.x(near.at) - x) <= 7 { return .turn(near.turn) }
@@ -248,10 +261,11 @@ private struct StripDrawing: View, Equatable {
             // The gutter and the lines between rows.
             g.fill(Path(CGRect(x: 0, y: 0, width: gutter, height: bottom)), with: .color(palette.panel2.opacity(0.45)))
             var rules = Path()
-            for y in [metrics.you, metrics.agent, metrics.subagents, metrics.tasks, metrics.context, metrics.output] {
+            for y in ([metrics.chaptersHeight > 0 ? metrics.chapters : nil, metrics.you, metrics.agent, metrics.subagents, metrics.tasks, metrics.context, metrics.output]).compactMap({ $0 }) {
                 rules.addRect(CGRect(x: 0, y: y, width: size.width, height: 1))
             }
             g.fill(rules, with: .color(palette.line))
+            if metrics.hasChapters { label("CHAPTERS", y: metrics.chapters, height: metrics.chaptersHeight, in: &g) }
             label("YOU", y: metrics.you, height: StripMetrics.row, in: &g)
             label("AGENT", y: metrics.agent, height: StripMetrics.row, in: &g)
             if metrics.subagentLanes > 0 { label("SUBAGENTS", y: metrics.subagents, height: metrics.subagentsHeight, in: &g) }
@@ -285,6 +299,23 @@ private struct StripDrawing: View, Equatable {
                 let pill = CGRect(x: min(max(gutter + 1, at - width / 2), size.width - width - 1), y: 5, width: width, height: 16)
                 g.fill(Path(roundedRect: pill, cornerRadius: 8), with: .color(palette.panel2))
                 g.draw(text, at: CGPoint(x: pill.midX, y: pill.midY), anchor: .center)
+            }
+
+            // Chapters: segmented phase bars under the ruler when update_steps / update_focus was used.
+            if metrics.hasChapters {
+                for ch in content.chapters {
+                    let from = x(ch.from), to = max(from + 8, x(ch.to) - 1)
+                    let rect = CGRect(x: from, y: metrics.chapters + 3, width: to - from, height: metrics.chaptersHeight - 6)
+                    let tint: Color = ch.status == "done" ? palette.ok : (ch.status == "failed" ? palette.err : palette.accent)
+                    g.fill(Path(roundedRect: rect, cornerRadius: 3.5), with: .color(tint.opacity(0.22)))
+                    g.stroke(Path(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 3.5), with: .color(tint.opacity(0.75)), lineWidth: 1)
+                    if rect.width >= 44 {
+                        var clipped = g
+                        clipped.clip(to: Path(rect.insetBy(dx: 4, dy: 0)))
+                        let labelText = clipped.resolve(Text(ch.title).font(.system(size: 9.5, weight: .medium)).foregroundStyle(palette.ink))
+                        clipped.draw(labelText, at: CGPoint(x: rect.minX + 5, y: rect.midY), anchor: .leading)
+                    }
+                }
             }
 
             // You: a mark where each turn began.

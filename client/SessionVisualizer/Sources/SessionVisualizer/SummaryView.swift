@@ -49,6 +49,8 @@ struct SummaryView: View {
                     .padding(.top, 18)
                     if let model {
                         SessionSearchBox(model: model).padding(.top, 22)
+                        if let swarm = model.relations.swarm { SwarmCard(model: model, swarm: swarm).padding(.top, 22).id("swarm") }
+                        if !model.relations.chapters.isEmpty { ChaptersCard(model: model).padding(.top, 22).id("chapters") }
                         if showDigest { Digest(model: model).padding(.top, 22).id("digest") }
                         if showMap { ArcsMap(model: model, layout: ArcsLayout(model: model)).padding(.top, 22).id("map") }
                         if showHours, let grid = HoursGrid(turns: model.doc.turns) { HoursCard(model: model, grid: grid).padding(.top, 18).id("hours") }
@@ -82,6 +84,7 @@ struct SummaryView: View {
 /// Title, when and where, pin and tags.
 private struct SummaryHead: View {
     @Environment(AppStore.self) private var store
+    @Environment(WindowState.self) private var window
     @Environment(\.palette) private var palette
     var session: SessionSummary
     @State private var newTag = ""
@@ -98,6 +101,11 @@ private struct SummaryHead: View {
     private var when: some View {
         HStack(spacing: 8) {
             HarnessBadge(harness: session.harness)
+            if let bid = session.battleId, !bid.isEmpty {
+                let won = session.winningConversationId == session.id
+                Badge(text: won ? "★ Battle winner" : "⚔ Battle", color: won ? palette.ok : palette.plug)
+                    .help("Battle \(bid)")
+            }
             if store.isLive(session.id) {
                 Circle().fill(palette.ok).frame(width: 7, height: 7)
                 Text("Live")
@@ -151,6 +159,10 @@ private struct SummaryHead: View {
                     Task { await store.addTag(session.id, tag) }
                 }
             Spacer()
+            if let bid = session.battleId, !bid.isEmpty {
+                Button("Compare Battle") { window.showCompare(session.id, in: store) }
+                    .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(palette.plug)
+            }
             Button("Export as Markdown…") { Exporter.saveSession(session, store: store) }
                 .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(palette.accent)
         }

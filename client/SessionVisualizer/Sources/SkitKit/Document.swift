@@ -429,9 +429,13 @@ public struct Relations: Codable, Sendable, Equatable {
     @EmptyWhenNull public var outside: [Outside]
     @EmptyWhenNull public var commits: [Commit]
     @EmptyWhenNull public var events: [Event]
+    @EmptyWhenNull public var chapters: [Chapter]
+    @EmptyWhenNull public var focus: [FocusEvent]
+    public var swarm: Swarm?
 
     public init(spans: [Span] = [], tasks: [BackgroundTask] = [], handbacks: [Handback] = [], retries: [Retry] = [],
-                files: [FileTouched] = [], outside: [Outside] = [], commits: [Commit] = [], events: [Event] = []) {
+                files: [FileTouched] = [], outside: [Outside] = [], commits: [Commit] = [], events: [Event] = [],
+                chapters: [Chapter] = [], focus: [FocusEvent] = [], swarm: Swarm? = nil) {
         self.spans = spans
         self.tasks = tasks
         self.handbacks = handbacks
@@ -440,6 +444,9 @@ public struct Relations: Codable, Sendable, Equatable {
         self.outside = outside
         self.commits = commits
         self.events = events
+        self.chapters = chapters
+        self.focus = focus
+        self.swarm = swarm
     }
 
     /// A file the session read or wrote, with every call that touched it, in order.
@@ -561,6 +568,242 @@ public struct Relations: Codable, Sendable, Equatable {
         public var turn: Int
         public var action: Int?
         public var message: String?
+    }
+
+    /// One explicit phase of work (`update_steps`, `update_focus`, or `TodoWrite`).
+    public struct Chapter: Codable, Sendable, Equatable, Identifiable {
+        public var index: Int
+        public var kind: String
+        public var title: String
+        public var status: String
+        public var startTurn: Int
+        public var endTurn: Int
+        public var startAction: Int
+        public var endAction: Int
+        public var startAt: Date?
+        public var endAt: Date?
+        public var seconds: Double
+        public var actions: Int
+        public var toolCalls: Int
+        public var toolErrors: Int?
+        public var inputTokens: Int
+        public var outputTokens: Int
+        public var cacheReadTokens: Int
+        public var costUsd: Double?
+        @EmptyWhenNull public var focus: [String]
+
+        public var id: Int { index }
+
+        public init(index: Int, kind: String, title: String, status: String, startTurn: Int, endTurn: Int,
+                    startAction: Int, endAction: Int, startAt: Date? = nil, endAt: Date? = nil, seconds: Double,
+                    actions: Int, toolCalls: Int, toolErrors: Int? = nil, inputTokens: Int, outputTokens: Int,
+                    cacheReadTokens: Int, costUsd: Double? = nil, focus: [String] = []) {
+            self.index = index
+            self.kind = kind
+            self.title = title
+            self.status = status
+            self.startTurn = startTurn
+            self.endTurn = endTurn
+            self.startAction = startAction
+            self.endAction = endAction
+            self.startAt = startAt
+            self.endAt = endAt
+            self.seconds = seconds
+            self.actions = actions
+            self.toolCalls = toolCalls
+            self.toolErrors = toolErrors
+            self.inputTokens = inputTokens
+            self.outputTokens = outputTokens
+            self.cacheReadTokens = cacheReadTokens
+            self.costUsd = costUsd
+            self.focus = focus
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case index, kind, title, status, seconds, actions, focus
+            case startTurn = "start_turn"
+            case endTurn = "end_turn"
+            case startAction = "start_action"
+            case endAction = "end_action"
+            case startAt = "start_at"
+            case endAt = "end_at"
+            case toolCalls = "tool_calls"
+            case toolErrors = "tool_errors"
+            case inputTokens = "input_tokens"
+            case outputTokens = "output_tokens"
+            case cacheReadTokens = "cache_read_tokens"
+            case costUsd = "cost_usd"
+        }
+    }
+
+    /// One live status phrase set via `update_focus`.
+    public struct FocusEvent: Codable, Sendable, Equatable {
+        public var action: Int
+        public var turn: Int
+        public var at: Date
+        public var focus: String
+    }
+
+    /// Antigravity `/swarm` session topology: goal, outcome threads, roster,
+    /// message-board `@mentions`, and `Screenshot:` markers (#20).
+    public struct Swarm: Codable, Sendable, Equatable {
+        public var title: String?
+        public var goal: Goal?
+        @EmptyWhenNull public var threads: [Thread]
+        @EmptyWhenNull public var members: [Member]
+        @EmptyWhenNull public var posts: [Post]
+        @EmptyWhenNull public var edges: [Edge]
+        @EmptyWhenNull public var screenshots: [Screenshot]
+
+        public init(title: String? = nil, goal: Goal? = nil, threads: [Thread] = [], members: [Member] = [],
+                    posts: [Post] = [], edges: [Edge] = [], screenshots: [Screenshot] = []) {
+            self.title = title
+            self.goal = goal
+            self.threads = threads
+            self.members = members
+            self.posts = posts
+            self.edges = edges
+            self.screenshots = screenshots
+        }
+
+        public struct Goal: Codable, Sendable, Equatable {
+            public var title: String
+            public var line: String?
+
+            public init(title: String, line: String? = nil) {
+                self.title = title
+                self.line = line
+            }
+        }
+
+        public struct Thread: Codable, Sendable, Equatable, Identifiable {
+            public var id: String
+            public var title: String
+            public var goal: String?
+            @EmptyWhenNull public var tasks: [String]
+
+            public init(id: String, title: String, goal: String? = nil, tasks: [String] = []) {
+                self.id = id
+                self.title = title
+                self.goal = goal
+                self.tasks = tasks
+            }
+        }
+
+        public struct Member: Codable, Sendable, Equatable, Identifiable {
+            public var name: String
+            public var agentId: String?
+            public var model: String?
+            public var workspace: String?
+            public var task: String?
+            public var brief: String?
+            public var spawn: CallRef?
+            public var killed: Bool?
+            public var posts: Int
+
+            public var id: String { name }
+
+            public init(name: String, agentId: String? = nil, model: String? = nil, workspace: String? = nil,
+                        task: String? = nil, brief: String? = nil, spawn: CallRef? = nil, killed: Bool? = nil, posts: Int = 0) {
+                self.name = name
+                self.agentId = agentId
+                self.model = model
+                self.workspace = workspace
+                self.task = task
+                self.brief = brief
+                self.spawn = spawn
+                self.killed = killed
+                self.posts = posts
+            }
+
+            enum CodingKeys: String, CodingKey {
+                case name, model, workspace, task, brief, spawn, killed, posts
+                case agentId = "agent_id"
+            }
+        }
+
+        public struct Post: Codable, Sendable, Equatable, Identifiable {
+            public var seq: Int
+            public var from: String
+            public var agentId: String?
+            public var action: Int
+            public var turn: Int
+            public var at: Date
+            @EmptyWhenNull public var mentions: [String]
+            public var text: String
+
+            public var id: Int { seq }
+
+            public init(seq: Int, from: String, agentId: String? = nil, action: Int, turn: Int, at: Date,
+                        mentions: [String] = [], text: String) {
+                self.seq = seq
+                self.from = from
+                self.agentId = agentId
+                self.action = action
+                self.turn = turn
+                self.at = at
+                self.mentions = mentions
+                self.text = text
+            }
+
+            enum CodingKeys: String, CodingKey {
+                case seq, from, action, turn, at, mentions, text
+                case agentId = "agent_id"
+            }
+        }
+
+        public struct Edge: Codable, Sendable, Equatable {
+            public var seq: Int
+            public var from: String
+            public var fromAgentId: String?
+            public var fromAction: Int
+            public var to: String
+            public var toAgentId: String?
+            public var at: Date
+            public var summary: String?
+
+            public init(seq: Int, from: String, fromAgentId: String? = nil, fromAction: Int,
+                        to: String, toAgentId: String? = nil, at: Date, summary: String? = nil) {
+                self.seq = seq
+                self.from = from
+                self.fromAgentId = fromAgentId
+                self.fromAction = fromAction
+                self.to = to
+                self.toAgentId = toAgentId
+                self.at = at
+                self.summary = summary
+            }
+
+            enum CodingKeys: String, CodingKey {
+                case seq, from, to, at, summary
+                case fromAgentId = "from_agent_id"
+                case fromAction = "from_action"
+                case toAgentId = "to_agent_id"
+            }
+        }
+
+        public struct Screenshot: Codable, Sendable, Equatable {
+            public var from: String
+            public var agentId: String?
+            public var action: Int
+            public var at: Date
+            public var path: String
+            public var caption: String?
+
+            public init(from: String, agentId: String? = nil, action: Int, at: Date, path: String, caption: String? = nil) {
+                self.from = from
+                self.agentId = agentId
+                self.action = action
+                self.at = at
+                self.path = path
+                self.caption = caption
+            }
+
+            enum CodingKeys: String, CodingKey {
+                case from, action, at, path, caption
+                case agentId = "agent_id"
+            }
+        }
     }
 }
 

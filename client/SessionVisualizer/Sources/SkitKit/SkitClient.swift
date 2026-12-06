@@ -85,6 +85,9 @@ public struct SkitClient: Sendable {
         "PATCH /v0/sessions/{id}/annotations",
         "GET /v0/annotations",
         "POST /v0/archive",
+        "GET /v0/artifacts",
+        "GET /v0/sessions/{id}/artifacts",
+        "GET /v0/sessions/{id}/artifacts/{name}",
     ]
 
     /// The required routes `served` lacks. Query strings in the listing are ignored.
@@ -179,6 +182,31 @@ public struct SkitClient: Sendable {
     /// One image's bytes, as the transcript holds them.
     public func image(session id: String, _ index: Int) async throws -> Data {
         try await call("GET", "/v0/sessions/\(Self.escape(id))/images/\(index)") { $0 }
+    }
+
+    /// Deliverables across archived and live Antigravity sessions (`skit artifacts`).
+    public func artifacts(session: String? = nil, project: String? = nil, kind: String? = nil, query: String? = nil) async throws -> [ArtifactItem] {
+        var parts: [String] = []
+        if let session, !session.isEmpty { parts.append("session=" + Self.escape(session)) }
+        if let project, !project.isEmpty { parts.append("project=" + Self.escape(project)) }
+        if let kind, !kind.isEmpty { parts.append("kind=" + Self.escape(kind)) }
+        if let query, !query.isEmpty { parts.append("q=" + Self.escape(query)) }
+        return try await get("/v0/artifacts" + (parts.isEmpty ? "" : "?" + parts.joined(separator: "&")))
+    }
+
+    /// Deliverables of one session (`GET /v0/sessions/{id}/artifacts`).
+    public func sessionArtifacts(session id: String) async throws -> [ArtifactItem] {
+        try await get("/v0/sessions/\(Self.escape(id))/artifacts")
+    }
+
+    /// Metadata and text of one deliverable (`GET /v0/sessions/{id}/artifacts/{name}`).
+    public func artifact(session id: String, name: String) async throws -> ArtifactContent {
+        try await get("/v0/sessions/\(Self.escape(id))/artifacts/\(Self.escape(name))")
+    }
+
+    /// Raw bytes of one deliverable (`GET /v0/sessions/{id}/artifacts/{name}?raw=1`).
+    public func artifactData(session id: String, name: String) async throws -> Data {
+        try await call("GET", "/v0/sessions/\(Self.escape(id))/artifacts/\(Self.escape(name))?raw=1") { $0 }
     }
 
     /// Where the session's wall time went, with the `top` slowest calls and longest waits.

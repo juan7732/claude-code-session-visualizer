@@ -277,9 +277,10 @@ final class ScoreCanvasNSView: CanvasNSView {
     override func drawOverlay(_ cg: CGContext) {
         guard let layout else { return }
         let scale = camera.scale
-        // The ruler: a pill per turn, and under them how far into the session the canvas is.
+        let ruler = layout.rulerHeight
+        // The ruler: a pill per turn, how far into the session the canvas is, and any chapter ribbon under it.
         // The fades are a few steps of the background, not gradients: a gradient this size cost a fifth of the frame.
-        fade(cg, steps: [(0, 30, 0.92), (30, 38, 0.6), (38, SC.ruler, 0.28)]) { CGRect(x: 0, y: $0, width: bounds.width, height: $1 - $0) }
+        fade(cg, steps: [(0, ruler - 16, 0.92), (ruler - 16, ruler - 8, 0.6), (ruler - 8, ruler, 0.28)]) { CGRect(x: 0, y: $0, width: bounds.width, height: $1 - $0) }
         var next = -camera.x / scale
         var last = ""
         for knot in layout.axis.knots where knot.x >= next {
@@ -311,6 +312,22 @@ final class ScoreCanvasNSView: CanvasNSView {
             cg.setFillColor(colors.ink)
             turn.label.draw(cg, x: pill.minX + 7, y: pill.minY + (18 - turn.label.lineHeight) / 2)
         }
+        for ch in layout.chapters {
+            let from = max(SC.gutter, camera.x + ch.fromX * scale)
+            let to = min(bounds.width - 6, camera.x + ch.toX * scale)
+            guard to - from >= 12 else { continue }
+            let bar = CGRect(x: from, y: 42, width: to - from - 2, height: 16)
+            let tint = ch.status == "done" ? colors.ok : (ch.status == "failed" ? colors.err : colors.accent)
+            fill(bar, cg, tint, alpha: 0.2, radius: 4)
+            stroke(bar, cg, tint, alpha: 0.75, radius: 4)
+            if bar.width >= 44 {
+                cg.saveGState()
+                cg.clip(to: bar.insetBy(dx: 5, dy: 0))
+                cg.setFillColor(colors.ink)
+                ch.label.draw(cg, x: bar.minX + 5, y: bar.minY + (bar.height - ch.label.lineHeight) / 2)
+                cg.restoreGState()
+            }
+        }
 
         // The rows' names, over a fade so a bar passing under them does not fight the words.
         fade(cg, steps: [(0, 84, 0.94), (84, 96, 0.7), (96, 108, 0.42), (108, SC.gutter, 0.18)]) { CGRect(x: $0, y: 0, width: $1 - $0, height: bounds.height) }
@@ -318,7 +335,7 @@ final class ScoreCanvasNSView: CanvasNSView {
         for row in layout.rows where !row.file || scale >= 0.55 {
             let middle = camera.y + row.y * scale
             // From far away the rows are closer than their names are tall: the first of each cluster is written.
-            guard middle > SC.ruler - 6, middle < bounds.height + 10, middle - lastRow >= 13 else { continue }
+            guard middle > ruler - 6, middle < bounds.height + 10, middle - lastRow >= 13 else { continue }
             lastRow = middle
             var x: CGFloat = 12
             if row.file {

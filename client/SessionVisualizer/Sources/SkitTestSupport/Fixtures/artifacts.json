@@ -1,0 +1,21 @@
+[
+  {
+    "session": "eeeeeeee-0000-0000-0000-000000000005",
+    "harness": "antigravity",
+    "project": "-Users-me-work",
+    "session_title": "Unified Antigravity fixture",
+    "name": "plan.md",
+    "kind": "markdown",
+    "media_type": "text/markdown; charset=utf-8",
+    "source_path": "/fixture/home/.gemini/antigravity/brain/eeeeeeee-0000-0000-0000-000000000005/plan.md",
+    "archive_path": "/fixture/home/.sessionkit/archive/antigravity/-Users-me-work/eeeeeeee-0000-0000-0000-000000000005/artifacts/plan.md",
+    "bytes": 15,
+    "summary": "Unified verification plan",
+    "user_facing": true,
+    "writes": 1,
+    "first_turn": 1,
+    "last_turn": 1,
+    "last_action": 2,
+    "updated_at": "2026-11-10T12:00:00Z"
+  }
+]

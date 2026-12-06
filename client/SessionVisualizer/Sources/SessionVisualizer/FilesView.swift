@@ -19,10 +19,13 @@ struct FilesView: View {
         let files = FilesContent.files(of: model, matching: state.filter)
         let blocks = FilesContent.context(of: model)
         let images: [SessionImage] = if case .loaded(let list) = store.images[id] { list } else { [] }
+        let artifacts: [ArtifactItem] = if case .loaded(let list) = store.sessionArtifacts[id] { list } else { [] }
+        let showsArtifactsTab = !artifacts.isEmpty || model.doc.summary.harness == "antigravity"
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 Picker("Show", selection: Binding(get: { state.tab }, set: { state.tab = $0 })) {
                     Text("Files \(model.relations.files.count)").tag(FilesTab.files)
+                    if showsArtifactsTab { Text("Artifacts \(artifacts.count)").tag(FilesTab.artifacts) }
                     Text("Context \(blocks.count)").tag(FilesTab.context)
                     Text("Images \(model.doc.summary.images)").tag(FilesTab.images)
                 }
@@ -30,6 +33,7 @@ struct FilesView: View {
                 .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
                 switch state.tab {
                 case .files: fileList(files, state)
+                case .artifacts: SessionArtifactList(items: artifacts, selected: Binding(get: { state.selectedArtifact }, set: { state.selectedArtifact = $0 }))
                 case .context: ContextKindList(model: model, blocks: blocks)
                 case .images: ImageList(images: images)
                 }
@@ -40,6 +44,12 @@ struct FilesView: View {
                 switch state.tab {
                 case .files:
                     if let file = current(files, state) { FileDetail(model: model, file: file).id(file.path) } else { nothing("This session touched no file the engine can see.") }
+                case .artifacts:
+                    if let item = artifacts.first(where: { $0.name == state.selectedArtifact }) ?? artifacts.first {
+                        ArtifactReader(item: item, inSessionModel: model).id(item.id)
+                    } else {
+                        nothing("No deliverables under brain/\(Format.shortID(id))/ in this session.")
+                    }
                 case .context:
                     ContextGallery(model: model, blocks: blocks.filter { state.contextKind == nil || $0.kind == state.contextKind })
                 case .images:
@@ -54,7 +64,10 @@ struct FilesView: View {
                 Lightbox(model: model, image: image, images: images)
             }
         }
-        .task(id: id) { await store.loadImages(id) }
+        .task(id: id) {
+            await store.loadImages(id)
+            await store.loadSessionArtifacts(id)
+        }
         // A link to a file, or a file chosen on the Summary's map: show it here.
         .onChange(of: window.selection, initial: true) { _, key in
             if case .file(let path) = key, model.filesByPath[path] != nil {

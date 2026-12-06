@@ -81,7 +81,7 @@ nonisolated struct Camera: Equatable, Codable, Sendable {
 /// The palette as Core Graphics colours, with the blends the cards use.
 struct CanvasColors {
     var bg, panel, panel2, ink, ink2, muted, muted2, line, line2: CGColor
-    var accent, warn, err, tool, plug, ctx: CGColor
+    var accent, ok, warn, err, tool, plug, ctx: CGColor
     var stepFill, strandFill, strandStroke, shadow: CGColor
     var dark: Bool
 
@@ -93,7 +93,7 @@ struct CanvasColors {
         bg = cg(p.bg); panel = cg(p.panel); panel2 = cg(p.panel2)
         ink = cg(p.ink); ink2 = cg(p.ink2); muted = cg(p.muted); muted2 = cg(p.muted2)
         line = cg(p.line); line2 = cg(p.line2)
-        accent = cg(p.accent); warn = cg(p.warn); err = cg(p.err); tool = cg(p.tool); plug = cg(p.plug); ctx = cg(p.ctx)
+        accent = cg(p.accent); ok = cg(p.ok); warn = cg(p.warn); err = cg(p.err); tool = cg(p.tool); plug = cg(p.plug); ctx = cg(p.ctx)
         stepFill = blend(p.panel, p.accent, 0.10)
         strandFill = blend(p.panel, p.warn, 0.12)
         strandStroke = cg(p.warn.opacity(0.4))
@@ -249,6 +249,7 @@ class CanvasNSView: NSView {
         case .handback: (color, dash) = (colors.warn, [4, 4])
         case .launch: (color, dash) = (colors.ctx, [])
         case .thread, .pickup: (color, dash) = (colors.ctx, [3, 4])
+        case .board: (color, dash) = (colors.plug, [4, 3])
         }
         cg.setStrokeColor(color)
         cg.setLineWidth(1.5)

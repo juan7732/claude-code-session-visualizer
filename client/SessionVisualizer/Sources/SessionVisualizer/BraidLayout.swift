@@ -63,7 +63,7 @@ nonisolated struct ChipContent: Sendable {
 /// What a step's tool calls connect to, for the edges.
 nonisolated struct CallLinks: Sendable {
     var toolID: String
-    var subagent: String?
+    var subagents: [String]
     var launches: String?
     var picksUp: [String]
     var stops: String?
@@ -189,6 +189,8 @@ nonisolated struct BraidContent: Sendable {
     var tasks: [String: TaskContent]
     /// The hand-backs each action received, by action index.
     var handbacks: [Int: [String]]
+    /// Swarm peer-board `@mention` edges, when the session ran `/swarm`.
+    var swarmEdges: [Relations.Swarm.Edge]
 
     init(model: SessionModel) {
         let doc = model.doc
@@ -201,6 +203,7 @@ nonisolated struct BraidContent: Sendable {
         }
         self.tasks = tasks
         handbacks = model.handbacksByAction.mapValues { $0.map(\.agentId) }
+        swarmEdges = model.relations.swarm?.edges ?? []
 
         var strands: [String: StrandContent] = [:]
         for sub in doc.subagents {
@@ -330,7 +333,7 @@ nonisolated struct BraidContent: Sendable {
                                async: model.subagentsByTool[call.id] != nil || model.tasksByLaunch[call.id] != nil)
         }
         let links = calls.map { call in
-            CallLinks(toolID: call.id, subagent: model.subagentsByTool[call.id]?.agentId, launches: model.tasksByLaunch[call.id]?.id,
+            CallLinks(toolID: call.id, subagents: (model.spawnedByTool[call.id] ?? []).map(\.agentId), launches: model.tasksByLaunch[call.id]?.id,
                       picksUp: model.relations.tasks.filter { task in task.pickups.contains { $0.toolId == call.id } }.map(\.id),
                       stops: model.relations.tasks.first { $0.stop?.toolId == call.id }?.id, resultHead: call.resultHead ?? "")
         }
@@ -391,7 +394,7 @@ nonisolated struct CanvasLayout: Sendable {
         var rect: CGRect
     }
 
-    enum EdgeKind: Sendable { case chain, spawn, handback, launch, thread, pickup }
+    enum EdgeKind: Sendable { case chain, spawn, handback, launch, thread, pickup, board }
 
     /// A straight line or a cubic curve from `from` to `to`.
     struct Edge: Sendable {
@@ -458,6 +461,8 @@ nonisolated struct CanvasLayout: Sendable {
         var threadFrom: [String: CGPoint] = [:]
         var slotOf: [String: Int] = [:]
         var strandRect: [String: CGRect] = [:]
+        var stepRect: [Int: CGRect] = [:]
+        var spawnActions: [String: Int] = [:]
         var pendingBack: [String: CGPoint] = [:]
         let chainRight = BR.chainX + BR.cardWidth
 
@@ -509,6 +514,7 @@ nonisolated struct CanvasLayout: Sendable {
                                           text: note.text, key: note.key))
                     }
                     let rect = CGRect(x: BR.chainX, y: ay, width: BR.cardWidth, height: step.height)
+                    stepRect[step.index] = rect
                     nodes.append(Node(key: .action(step.index), kind: .step(turn: position, step: stepPosition), rect: rect))
                     if let previous {
                         edges.append(Edge(kind: .chain, from: CGPoint(x: BR.chainX + 22, y: previous.rect.maxY), to: CGPoint(x: BR.chainX + 22, y: ay), arrow: true))
@@ -518,16 +524,19 @@ nonisolated struct CanvasLayout: Sendable {
                     }
                     if options.subagents {
                         for call in step.calls {
-                            guard let agent = call.subagent, let strand = content.strands[agent] else { continue }
-                            var sy = ay
-                            for taken in strandBottoms where sy < taken { sy = taken + BR.gap }
-                            let strandFrame = CGRect(x: BR.strandX, y: sy, width: BR.strandWidth, height: strand.height)
-                            nodes.append(Node(key: .subagent(agent), kind: .strand(agent: agent), rect: strandFrame))
-                            strandRect[agent] = strandFrame
-                            strandBottoms.append(strandFrame.maxY)
-                            edges.append(Edge(kind: .spawn, from: CGPoint(x: chainRight, y: rect.maxY - 19), to: CGPoint(x: BR.strandX, y: sy + 18),
-                                              control1: CGPoint(x: chainRight + 30, y: rect.maxY - 19), control2: CGPoint(x: BR.strandX - 30, y: sy + 18), arrow: true))
-                            if strand.hasHandback { pendingBack[agent] = CGPoint(x: BR.strandX, y: strandFrame.maxY - 10) }
+                            for agent in call.subagents {
+                                guard let strand = content.strands[agent] else { continue }
+                                var sy = ay
+                                for taken in strandBottoms where sy < taken { sy = taken + BR.gap }
+                                let strandFrame = CGRect(x: BR.strandX, y: sy, width: BR.strandWidth, height: strand.height)
+                                nodes.append(Node(key: .subagent(agent), kind: .strand(agent: agent), rect: strandFrame))
+                                strandRect[agent] = strandFrame
+                                spawnActions[agent] = step.index
+                                strandBottoms.append(strandFrame.maxY)
+                                edges.append(Edge(kind: .spawn, from: CGPoint(x: chainRight, y: rect.maxY - 19), to: CGPoint(x: BR.strandX, y: sy + 18),
+                                                  control1: CGPoint(x: chainRight + 30, y: rect.maxY - 19), control2: CGPoint(x: BR.strandX - 30, y: sy + 18), arrow: true))
+                                if strand.hasHandback { pendingBack[agent] = CGPoint(x: BR.strandX, y: strandFrame.maxY - 10) }
+                            }
                         }
                         for agent in received {
                             guard let from = pendingBack.removeValue(forKey: agent) else { continue }
@@ -572,6 +581,25 @@ nonisolated struct CanvasLayout: Sendable {
             y = bottom
             turnSpans.append(turnTop...max(turnTop, y))
             turnNodes.append(firstNode..<nodes.count)
+        }
+        if options.subagents, !content.swarmEdges.isEmpty {
+            var seenBoard = Set<String>()
+            for se in content.swarmEdges {
+                if let fromID = se.fromAgentId, let toID = se.toAgentId, fromID != toID,
+                   let r1 = strandRect[fromID], let r2 = strandRect[toID] {
+                    let key = "peer:\(fromID)->\(toID)"
+                    guard seenBoard.insert(key).inserted else { continue }
+                    let loopX = max(r1.maxX, r2.maxX) + 26
+                    edges.append(Edge(kind: .board, from: CGPoint(x: r1.maxX, y: r1.midY), to: CGPoint(x: r2.maxX, y: r2.midY),
+                                      control1: CGPoint(x: loopX, y: r1.midY), control2: CGPoint(x: loopX, y: r2.midY), arrow: true))
+                } else if se.fromAgentId == nil, let toID = se.toAgentId, spawnActions[toID] != se.fromAction,
+                          let stepR = stepRect[se.fromAction], let strandR = strandRect[toID] {
+                    let key = "coord:\(se.fromAction)->\(toID)"
+                    guard seenBoard.insert(key).inserted else { continue }
+                    edges.append(Edge(kind: .board, from: CGPoint(x: stepR.maxX, y: stepR.midY), to: CGPoint(x: strandR.minX, y: strandR.midY),
+                                      control1: CGPoint(x: stepR.maxX + 30, y: stepR.midY), control2: CGPoint(x: strandR.minX - 30, y: strandR.midY), arrow: true))
+                }
+            }
         }
         // A background command nobody read: its thread ends in the open.
         for (id, from) in threadFrom.sorted(by: { $0.key < $1.key }) {

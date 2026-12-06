@@ -98,7 +98,7 @@ cat > "$ag_dir/brain/$ag_id/.system_generated/logs/transcript_full.jsonl" <<JSON
 {"step_index":5,"type":"PLANNER_RESPONSE","created_at":"2026-11-10T11:50:15Z","model":"gemini-4-carbon-medium","content":"Initial verification complete.","input_tokens":500,"cache_read_tokens":19000,"output_tokens":80,"stop_reason":"STOP_REASON_STOP_PATTERN"}
 {"step_index":6,"type":"CHECKPOINT","created_at":"2026-11-10T11:51:00Z","model":"gemini-4-carbon-medium","content":"## Summary\nVerified tests and subagent schema.","input_tokens":1200,"cache_read_tokens":8000,"output_tokens":250,"stop_reason":"STOP_REASON_STOP_PATTERN"}
 {"step_index":7,"type":"SYSTEM_MESSAGE","created_at":"2026-11-10T11:52:00Z","content":"Background check finished."}
-{"step_index":8,"type":"PLANNER_RESPONSE","created_at":"2026-11-10T11:52:04Z","model":"gemini-4-carbon-medium","thinking":"Write plan artifact.","content":"Writing plan artifact.","tool_calls":[{"name":"update_focus","args":{"focus":"Verifying unified session archive"}},{"name":"write_file","args":{"Path":"$ag_dir/brain/$ag_id/plan.md","Content":"# Unified Plan\n"}}],"input_tokens":1000,"cache_read_tokens":4000,"output_tokens":150,"stop_reason":"STOP_REASON_TOOL_CALLS"}
+{"step_index":8,"type":"PLANNER_RESPONSE","created_at":"2026-11-10T11:52:04Z","model":"gemini-4-carbon-medium","thinking":"Write plan artifact.","content":"Writing plan artifact.","tool_calls":[{"name":"update_focus","args":{"focus":"Verifying unified session archive"}},{"name":"write_file","args":{"Path":"$ag_dir/brain/$ag_id/plan.md","Content":"# Unified Plan\n","ArtifactMetadata":{"Summary":"Unified verification plan","UserFacing":true,"RequestFeedback":false}}}],"input_tokens":1000,"cache_read_tokens":4000,"output_tokens":150,"stop_reason":"STOP_REASON_TOOL_CALLS"}
 {"step_index":9,"type":"GENERIC","created_at":"2026-11-10T11:52:04.5Z","content":"Created At: 2026-11-10T11:52:04Z\nCompleted At: 2026-11-10T11:52:04.5Z\nOK"}
 {"step_index":10,"type":"GENERIC","created_at":"2026-11-10T11:52:05Z","content":"Created At: 2026-11-10T11:52:04Z\nCompleted At: 2026-11-10T11:52:05Z\nWrote plan.md"}
 JSONL
@@ -219,6 +219,9 @@ get "/v0/sessions/$ag_id" document-antigravity.json
 get "/v0/sessions/$ag_id/actions/0" action-antigravity.json
 get "/v0/sessions/$ag_id/relations" relations-antigravity.json
 send POST /v0/archive "{\"ids\":[\"$ag_id\"]}" archive-antigravity.json
+get /v0/artifacts artifacts.json
+get "/v0/sessions/$ag_id/artifacts" session-artifacts.json
+get "/v0/sessions/$ag_id/artifacts/plan.md" artifact-plan.json
 get "/v0/search?q=unified&harness=antigravity&limit=50" search-antigravity.json
 curl -sS --unix-socket "$sock" "http://skit/v0/sessions/nope/stats" -o "$out/error.json"
 "$work/skit" service status --json > "$out/service-status.json"
@@ -242,9 +245,9 @@ for name in ("annotation.json", "annotations.json"):
 # The files this script made a moment ago carry the moment in their "modified".
 def pin(v):
     if isinstance(v, dict):
-        return {k: ("2026-11-10T12:00:00Z" if k == "modified" and isinstance(x, str) else pin(x)) for k, x in v.items()}
+        return {k: ("2026-11-10T12:00:00Z" if k in ("modified", "updated_at") and isinstance(x, str) else pin(x)) for k, x in v.items()}
     return [pin(x) for x in v] if isinstance(v, list) else v
-for name in ("claude.json", "primitives.json", "primitive.json"):
+for name in ("claude.json", "primitives.json", "primitive.json", "artifacts.json", "session-artifacts.json", "artifact-plan.json"):
     p = out / name
     p.write_text(json.dumps(pin(json.loads(p.read_text())), indent=2) + "\n")
 # "Now" is told from the clock, the files' times and two process ids: pin them.

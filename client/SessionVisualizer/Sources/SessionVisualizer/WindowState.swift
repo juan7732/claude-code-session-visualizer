@@ -11,8 +11,10 @@ enum Page: Hashable {
     case claude
     /// The sessions at work and what each is doing at this moment.
     case now
-    /// What Claude Code is extended with: skills, agents, commands, connectors, hooks, memory.
+    /// What Claude Code and Antigravity are extended with: skills, agents, commands, connectors, hooks, memory.
     case primitives
+    /// Antigravity deliverables (`brain/<id>/*`): plans, architecture docs, Mermaid diagrams, and generated images.
+    case artifacts
     /// Two sessions side by side (File › Compare Sessions…).
     case compare
 }
@@ -217,9 +219,9 @@ enum StatsColumn: String, CaseIterable, Identifiable {
     var numeric: Bool { self != .session && self != .project }
 }
 
-/// The three lists of the Files view.
+/// The lists of the Files view.
 enum FilesTab: String, CaseIterable, Identifiable {
-    case files, context, images
+    case files, artifacts, context, images
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
 }
@@ -231,12 +233,24 @@ final class FilesState {
     var filter = ""
     /// The file whose touches are shown; the first of the list when nil.
     var selected: String?
+    /// The Antigravity deliverable chosen in the Artifacts tab.
+    var selectedArtifact: String?
     /// The kind of injected block the Context gallery is narrowed to.
     var contextKind: String?
     /// The image shown large over the view.
     var lightbox: Int?
     /// For the chosen file: the file as it is now, or each touch the session made.
     var showsTouches = false
+}
+
+/// What the global Artifacts gallery page shows.
+@Observable
+final class ArtifactsState {
+    /// "" for all kinds, else markdown | image | html | data | other.
+    var kind = ""
+    var query = ""
+    /// Selected deliverable id (`"<session>/<name>"`).
+    var selected: String?
 }
 
 /// What the Timeline of one session remembers while the window shows it.
@@ -393,6 +407,7 @@ final class WindowState {
     var compare = CompareState()
     var claude = ClaudeState()
     var primitives = PrimitivesState()
+    var artifacts = ArtifactsState()
     var search = SearchState()
     /// The ⌘K palette is open.
     var paletteShown = false
@@ -410,11 +425,22 @@ final class WindowState {
         var select = false
     }
 
-    /// Opens the Compare page: the session in front (or the given one) against
-    /// the most recent other one, unless a pair is already chosen.
+    /// Opens the Compare page: if the target session belongs to an Antigravity
+    /// Battle Mode pair, loads both arms side by side (winner first); otherwise
+    /// pairs against the most recent other session.
     func showCompare(_ id: String? = nil, in store: AppStore) {
+        if let target = id ?? sessionID, let pair = CompareContent.battlePartner(for: target, in: store.sessions) {
+            compare.first = pair.first
+            compare.second = pair.second
+            go(to: .compare)
+            return
+        }
         let recent = store.sessions.sorted { $0.lastAt > $1.lastAt }.filter { $0.requests > 0 }.map(\.id)
         if let first = id ?? sessionID { compare.first = first }
+        if compare.first == nil, let battle = CompareContent.battleGroups(in: store.sessions).first {
+            compare.first = battle.first.id
+            compare.second = battle.second.id
+        }
         if compare.first == nil { compare.first = recent.first }
         if compare.second == nil || compare.second == compare.first { compare.second = recent.first { $0 != compare.first } }
         go(to: .compare)
@@ -572,7 +598,7 @@ final class WindowState {
         case .compare: [compare.first, compare.second].compactMap { $0 }
         // The preview beside the hits reads the session of the hit the cursor is on.
         case .search: search.hits.indices.contains(search.selected) ? [search.hits[search.selected].session] : []
-        case .sessions, .stats, .claude, .now, .primitives: []
+        case .sessions, .stats, .claude, .now, .primitives, .artifacts: []
         }
     }
 

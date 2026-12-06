@@ -135,6 +135,8 @@ public struct SessionSummary: Codable, Sendable, Equatable, Identifiable {
     /// The part of `duration` spent inside turns; the rest waited for the human.
     public var inTurns: String?
     public var partial: Bool?
+    public var battleId: String?
+    public var winningConversationId: String?
 
     public var prompts: Int
     public var turns: Int
@@ -197,6 +199,8 @@ public struct SessionSummary: Codable, Sendable, Equatable, Identifiable {
         case duration
         case inTurns = "in_turns"
         case partial
+        case battleId = "battle_id"
+        case winningConversationId = "winning_conversation_id"
         case prompts
         case turns
         case systemTurns = "system_turns"
@@ -403,11 +407,12 @@ public struct SessionTime: Codable, Sendable, Equatable {
     public var waitingForBackground: Double
     public var inTurns: Split
     @EmptyWhenNull public var turns: [TurnTime]
+    @EmptyWhenNull public var chapters: [Relations.Chapter]
     @EmptyWhenNull public var slowestCalls: [SlowCall]
     @EmptyWhenNull public var longestWaits: [Wait]
 
     enum CodingKeys: String, CodingKey {
-        case id, turns
+        case id, turns, chapters
         case firstAt = "first_at"
         case lastAt = "last_at"
         case wall = "wall_seconds"
@@ -784,5 +789,75 @@ public struct FileView: Codable, Sendable, Equatable {
             case firstAt = "first_at"
             case lastAt = "last_at"
         }
+    }
+}
+
+/// One Antigravity deliverable under `brain/<id>/*`: `GET /v0/artifacts` and `GET /v0/sessions/{id}/artifacts`.
+public struct ArtifactItem: Codable, Sendable, Equatable, Identifiable {
+    public var session: String
+    public var harness: String?
+    public var project: String
+    public var sessionTitle: String
+    public var name: String
+    public var kind: String
+    public var mediaType: String?
+    public var bytes: Int64
+    public var summary: String?
+    public var userFacing: Bool
+    public var requestFeedback: Bool?
+    public var hasMermaid: Bool?
+    public var writes: Int
+    public var firstTurn: Int
+    public var lastTurn: Int
+    public var lastAction: Int
+    public var updatedAt: Date
+
+    public var id: String { session + "/" + name }
+
+    enum CodingKeys: String, CodingKey {
+        case session, harness, project, name, kind, bytes, summary, writes
+        case sessionTitle = "session_title"
+        case mediaType = "media_type"
+        case userFacing = "user_facing"
+        case requestFeedback = "request_feedback"
+        case hasMermaid = "has_mermaid"
+        case firstTurn = "first_turn"
+        case lastTurn = "last_turn"
+        case lastAction = "last_action"
+        case updatedAt = "updated_at"
+    }
+}
+
+/// One deliverable's metadata and text: `GET /v0/sessions/{id}/artifacts/{name}`.
+public struct ArtifactContent: Codable, Sendable, Equatable {
+    public var session: String
+    public var name: String
+    public var kind: String
+    public var mediaType: String
+    public var bytes: Int64
+    public var summary: String?
+    public var userFacing: Bool
+    public var requestFeedback: Bool?
+    public var hasMermaid: Bool?
+    public var writes: Int
+    public var firstTurn: Int
+    public var lastTurn: Int
+    public var lastAction: Int
+    public var updatedAt: Date
+    public var exists: Bool
+    public var reason: String?
+    public var text: String?
+    public var truncated: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case session, name, kind, bytes, summary, writes, exists, reason, text, truncated
+        case mediaType = "media_type"
+        case userFacing = "user_facing"
+        case requestFeedback = "request_feedback"
+        case hasMermaid = "has_mermaid"
+        case firstTurn = "first_turn"
+        case lastTurn = "last_turn"
+        case lastAction = "last_action"
+        case updatedAt = "updated_at"
     }
 }

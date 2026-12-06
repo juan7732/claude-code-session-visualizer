@@ -12,6 +12,7 @@ struct ComparePage: View {
 
     var body: some View {
         let state = window.compare
+        let battles = CompareContent.battleGroups(in: store.sessions)
         let pair = [state.first, state.second].map { $0.flatMap { store.session($0) } }
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -23,10 +24,29 @@ struct ComparePage: View {
                     picker(Binding(get: { state.second }, set: { state.second = $0 }))
                 }
                 .font(.system(size: 13))
+                if !battles.isEmpty {
+                    FlowLayout(spacing: 6) {
+                        Text("BATTLES").font(.caps).tracking(0.8).foregroundStyle(palette.muted).padding(.trailing, 4).padding(.vertical, 4)
+                        ForEach(battles) { battle in
+                            let active = (state.first == battle.first.id && state.second == battle.second.id)
+                                || (state.first == battle.second.id && state.second == battle.first.id)
+                            let label = "⚔ " + Format.middleEllipsis(battle.first.title.isEmpty ? Format.shortID(battle.first.id) : battle.first.title, max: 28)
+                                + (battle.winnerId != nil ? " ★" : "")
+                            Chip(title: label, on: active) {
+                                state.first = battle.first.id
+                                state.second = battle.second.id
+                            }
+                        }
+                    }
+                }
                 if let a = pair[0], let b = pair[1] {
+                    if let bid = a.battleId, !bid.isEmpty, bid == b.battleId {
+                        BattleBanner(a: a, b: b, battleId: bid)
+                    }
+                    let sameBattle = (a.battleId?.isEmpty == false && a.battleId == b.battleId)
                     HStack(alignment: .top, spacing: 12) {
-                        SessionHead(row: a)
-                        SessionHead(row: b)
+                        SessionHead(row: a, isWinner: sameBattle && a.winningConversationId == a.id)
+                        SessionHead(row: b, isWinner: sameBattle && b.winningConversationId == b.id)
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     Card { MeasureTable(a: a, b: b) }.fixedSize(horizontal: false, vertical: true)
@@ -57,17 +77,49 @@ struct ComparePage: View {
     }
 }
 
+private struct BattleBanner: View {
+    @Environment(\.palette) private var palette
+    var a: SessionSummary
+    var b: SessionSummary
+    var battleId: String
+
+    var body: some View {
+        let winnerId = a.winningConversationId ?? b.winningConversationId
+        let winner = [a, b].first { $0.id == winnerId }
+        HStack(spacing: 8) {
+            Badge(text: "⚔ Battle Mode", color: palette.plug)
+            if let winner {
+                Text("Winner selected:").font(.system(size: 12.5)).foregroundStyle(palette.muted)
+                Text(winner.title.isEmpty ? Format.shortID(winner.id) : winner.title)
+                    .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(palette.ok).lineLimit(1)
+            } else {
+                Text("Side-by-side Antigravity battle arms (no winner marked yet)")
+                    .font(.system(size: 12.5)).foregroundStyle(palette.muted)
+            }
+            Spacer()
+            Text(Format.shortID(battleId)).font(.system(size: 11, design: .monospaced)).foregroundStyle(palette.muted)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(palette.panel, in: RoundedRectangle(cornerRadius: Metric.radius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Metric.radius, style: .continuous).stroke((winner != nil ? palette.ok : palette.plug).opacity(0.6)))
+    }
+}
+
 /// One side: when, where, its turns as a strip, how far each prompt ran, where its time went.
 private struct SessionHead: View {
     @Environment(AppStore.self) private var store
     @Environment(WindowState.self) private var window
     @Environment(\.palette) private var palette
     var row: SessionSummary
+    var isWinner = false
 
     var body: some View {
         Card {
-            HStack {
+            HStack(spacing: 6) {
                 Text(row.title.uppercased()).font(.caps).tracking(0.9).foregroundStyle(palette.muted).lineLimit(1)
+                if isWinner {
+                    Badge(text: "★ Winner", color: palette.ok)
+                }
                 Spacer()
                 Button("open") { window.open(session: row.id, view: .summary) }.buttonStyle(.plain).foregroundStyle(palette.accent).font(.system(size: 12))
             }
@@ -200,6 +252,50 @@ nonisolated enum CompareContent {
         var b: String
     }
 
+    struct BattleGroup: Equatable, Sendable, Identifiable {
+        var battleId: String
+        var first: SessionSummary
+        var second: SessionSummary
+        var winnerId: String?
+        var lastAt: Date
+        var id: String { battleId }
+    }
+
+    static func battleGroups(in sessions: [SessionSummary]) -> [BattleGroup] {
+        var grouped: [String: [SessionSummary]] = [:]
+        for s in sessions {
+            guard let bid = s.battleId, !bid.isEmpty else { continue }
+            grouped[bid, default: []].append(s)
+        }
+        var out: [BattleGroup] = []
+        for (bid, items) in grouped where items.count >= 2 {
+            let winnerId = items.compactMap(\.winningConversationId).first { !$0.isEmpty }
+            let ordered = items.sorted { x, y in
+                let xWon = (winnerId != nil && x.id == winnerId)
+                let yWon = (winnerId != nil && y.id == winnerId)
+                if xWon != yWon { return xWon }
+                if x.firstAt != y.firstAt { return x.firstAt < y.firstAt }
+                return x.id < y.id
+            }
+            let lastAt = ordered.map(\.lastAt).max() ?? ordered[0].lastAt
+            out.append(BattleGroup(battleId: bid, first: ordered[0], second: ordered[1], winnerId: winnerId, lastAt: lastAt))
+        }
+        return out.sorted { $0.lastAt > $1.lastAt }
+    }
+
+    static func battlePartner(for sessionID: String, in sessions: [SessionSummary]) -> (first: String, second: String)? {
+        guard let target = sessions.first(where: { $0.id == sessionID }),
+              let bid = target.battleId, !bid.isEmpty
+        else { return nil }
+        let peers = sessions.filter { $0.battleId == bid }
+        guard peers.count >= 2, let other = peers.first(where: { $0.id != sessionID }) else { return nil }
+        let winnerId = peers.compactMap(\.winningConversationId).first { !$0.isEmpty }
+        if let winnerId, other.id == winnerId {
+            return (other.id, target.id)
+        }
+        return (target.id, other.id)
+    }
+
     static func turns(of model: SessionModel) -> [TurnMark] {
         let failed = Set(model.doc.toolCalls.filter(\.isError).map(\.turn))
         return model.doc.turns.map { TurnMark(weight: max(1, $0.actionIndexes.count), human: $0.isHuman, failed: failed.contains($0.index)) }
@@ -218,7 +314,21 @@ nonisolated enum CompareContent {
             guard let stats else { return "…" }
             return stats.context?.map(\.tokens).max().map(Format.tokens) ?? "—"
         }
-        var out = [
+        var out: [Measure] = []
+        if let bid = a.battleId, !bid.isEmpty, bid == b.battleId {
+            let winnerId = a.winningConversationId ?? b.winningConversationId
+            func outcome(_ s: SessionSummary) -> String {
+                guard let winnerId, !winnerId.isEmpty else { return "Undecided" }
+                return s.id == winnerId ? "★ Winner" : "Contender"
+            }
+            out.append(Measure(label: "Battle outcome", a: outcome(a), b: outcome(b)))
+        }
+        if (modelA?.relations.chapters.isEmpty == false) || (modelB?.relations.chapters.isEmpty == false) {
+            out.append(read("Chapters done") { m in
+                m.relations.chapters.isEmpty ? "—" : "\(m.relations.chapters.filter { $0.status == "done" }.count)/\(m.relations.chapters.count)"
+            })
+        }
+        out += [
             row("Prompts") { "\($0.prompts)" },
             row("Actions") { "\($0.requests)" },
             row("Tool calls") { "\($0.toolCalls)" },

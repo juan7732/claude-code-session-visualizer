@@ -163,6 +163,11 @@ private struct SessionRow: View {
                     .help(note.pinned ? "Unpin" : "Pin")
                     Text(session.title).font(.system(size: 13.5, weight: .medium)).lineLimit(1)
                     HarnessBadge(harness: session.harness, compact: true)
+                    if let bid = session.battleId, !bid.isEmpty {
+                        let won = session.winningConversationId == session.id
+                        Badge(text: won ? "★ Battle" : "⚔ Battle", color: won ? palette.ok : palette.plug)
+                            .help("Battle \(bid) — right-click to Compare Battle")
+                    }
                 }
                 HStack(spacing: 6) {
                     if store.isLive(session.id) {
@@ -203,6 +208,9 @@ private struct SessionRow: View {
         .contextMenu {
             Button("Open") { window.open(session: session.id, view: .summary) }
             Button("Open in New Window") { openWindow(value: session.id) }
+            if let bid = session.battleId, !bid.isEmpty {
+                Button("Compare Battle") { window.showCompare(session.id, in: store) }
+            }
             Divider()
             Button(note.pinned ? "Unpin" : "Pin") { Task { await store.togglePin(session.id) } }
             Button("Archive Now") { Task { await store.archiveNow(session.id) } }

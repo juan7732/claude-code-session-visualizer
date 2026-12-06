@@ -214,6 +214,7 @@ nonisolated struct SessionModel: Sendable, Equatable {
 
     let toolsByID: [String: ToolCall]
     let subagentsByTool: [String: Subagent]
+    let spawnedByTool: [String: [Subagent]]
     let tasksByLaunch: [String: Relations.BackgroundTask]
     let tasksByPickup: [String: Relations.BackgroundTask]
     let handbacksByAction: [Int: [Relations.Handback]]
@@ -240,6 +241,7 @@ nonisolated struct SessionModel: Sendable, Equatable {
         self.relations = relations
         toolsByID = Dictionary(doc.toolCalls.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         subagentsByTool = Dictionary(doc.subagents.compactMap { s in s.toolUseId.map { ($0, s) } }, uniquingKeysWith: { a, _ in a })
+        spawnedByTool = Dictionary(grouping: doc.subagents.filter { $0.toolUseId != nil }, by: { $0.toolUseId! })
         tasksByLaunch = Dictionary(relations.tasks.map { ($0.launch.toolId, $0) }, uniquingKeysWith: { a, _ in a })
         tasksByPickup = Dictionary(relations.tasks.flatMap { t in t.pickups.map { ($0.toolId, t) } }, uniquingKeysWith: { a, _ in a })
         handbacksByAction = Dictionary(grouping: relations.handbacks, by: \.action)
@@ -341,6 +343,8 @@ nonisolated struct SessionModel: Sendable, Equatable {
             relations.handbacks.count, relations.retries.count,
             relations.files.count, relations.files.reduce(0) { $0 + $1.touches.count },
             relations.outside.count, relations.commits.count, relations.events.count,
+            relations.chapters.count, relations.focus.count,
+            relations.swarm?.posts.count ?? 0, relations.swarm?.edges.count ?? 0,
         ]
     }
 
@@ -384,7 +388,7 @@ nonisolated struct SessionModel: Sendable, Equatable {
                 let calls = tools(of: action)
                 for call in calls {
                     if calls.count > 1 { out.append(.tool(call.id)) }
-                    if let sub = subagentsByTool[call.id] { out.append(.subagent(sub.agentId)) }
+                    for sub in spawnedByTool[call.id] ?? [] { out.append(.subagent(sub.agentId)) }
                 }
             case .gap, .event, .turnEnd: break
             }
