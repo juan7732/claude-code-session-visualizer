@@ -2,28 +2,31 @@
 
 _Applies to SessionVisualizer (the macOS app) and the `skit` command-line tool published from
 https://github.com/juan7732/claude-code-session-visualizer, including the `juan7732/tap/sessionvisualizer` Homebrew
-cask. Last updated: 2026-11-11._
+cask. Last updated: 2026-12-05._
 
 SessionVisualizer and `skit` run on your Mac. There is no service behind them, no account system, and no telemetry. They
-do handle sensitive material: a Claude Code transcript holds your prompts, the contents of files, the output of commands
-and, by accident, secrets. This document describes exactly what is read, what is kept, and what is sent over the
-network, so you can judge that for yourself.
+do handle sensitive material: a Claude Code or Antigravity transcript holds your prompts, the contents of files, the
+output of commands and, by accident, secrets. This document describes exactly what is read, what is kept, and what is
+sent over the network, so you can judge that for yourself.
 
 ## Summary
 
 - SessionVisualizer does **not** collect, transmit, or store analytics, usage data, crash reports, or any personal
   information. It never checks for updates.
-- Your sessions do **not** leave your Mac. They are read from Claude Code's folder, copied into `~/.sessionkit/`, and
-  indexed and searched there.
-- It does **not** read, use, or transmit your Claude credentials, and it never talks to Anthropic.
-- The only network request it ever makes is the download of one model file from Hugging Face, and only when **you** run
-  `skit embed` to turn on search by meaning. The app itself makes no network request at all.
+- Your sessions do **not** leave your Mac. They are read from Claude Code's and Antigravity's folders, copied into
+  `~/.sessionkit/`, and indexed and searched there.
+- It does **not** read, use, or transmit your Claude or Google credentials. Only if you explicitly click **Send via
+  Claude CLI** in Keep Warm on a closed session does the app invoke your local `claude --resume` command with the
+  message you confirmed.
+- The only network request `skit` ever makes itself is the download of one model file from Hugging Face, and only when
+  **you** run `skit embed` to turn on search by meaning. The app itself makes no direct network request.
 - The archive it keeps contains everything your transcripts contain, secrets included, for as long as you keep it.
   Deleting `~/.sessionkit/` removes all of it.
 
 ## What it reads
 
-Everything here is read from your disk and nothing is written back: no file of Claude Code's is ever changed.
+Everything here is read from your disk and nothing is written back: no file of Claude Code's or Antigravity's is ever
+changed.
 
 **Claude Code's data.** Under `~/.claude` (or `$CLAUDE_CONFIG_DIR`): the session transcripts in `projects/`, subagent
 transcripts included; the small files in `sessions/` that say which sessions are running; settings files, `CLAUDE.md`
@@ -32,9 +35,15 @@ editor window's folders and name are taken (the file also holds a token, which i
 only a fixed list of harmless fields is taken; for the account and identity fields it records only whether they are set.
 Settings managed by an organisation in `/Library/Application Support/ClaudeCode` are read the same way.
 
-**Your project folders.** For the folders your sessions were started in: `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json` and
-what is under `.claude/`. A connector's command, arguments, environment and headers are never copied, and a setting
-whose name or value looks like a credential is shown as "set (not shown)".
+**Antigravity's data.** Under `~/.gemini/antigravity` (or `$ANTIGRAVITY_APP_DATA_DIR`) and `~/.gemini/config` (or
+`$GEMINI_CONFIG_DIR`): the step transcripts, spilled tool outputs, task logs and artifacts in `brain/`; conversation
+metadata in `conversation_summaries.db` (opened strictly read-only) and `annotations/*.pbtxt`; project folder mappings
+in `config/projects/*.json`; skills, plugins, hooks and redacted MCP server names in `config/`; and `daemon/hub_*.json`,
+from which only the daemon's process id, version and port are taken (`csrfToken` is never read out).
+
+**Your project folders.** For the folders your sessions were started in: `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`,
+`AGENTS.md`, `.mcp.json`, `.claude/` and `.agents/`. A connector's command, arguments, environment and headers are never
+copied, and a setting whose name or value looks like a credential is shown as "set (not shown)".
 
 **Files a session touched.** When you open a file in the Files view, or run `skit file --text`, the file is read as it
 is on disk now. Only files that an archived session read or wrote can be opened this way.
@@ -56,6 +65,7 @@ shell's profile, as opening a terminal would. Nothing of the answer is stored.
 | `~/.sessionkit/archive/`                                       | A lossless copy of every transcript: plain JSONL under zstd. Everything Claude Code recorded is in it: prompts, answers, tool calls and their results, the system prompt and tool definitions.                                           | The archiver (`skit serve`), `skit archive`         |
 | `~/.sessionkit/skit.sqlite` (and `-wal`, `-shm`)               | The index: each session's summary and numbers, the text of prompts, answers and tool results for search, the paths of files touched, which skills, agents and connectors were used, and, after `skit embed`, vectors computed from text. | The archiver, `skit archive`, `skit embed`          |
 | `~/.sessionkit/annotations.json`                               | The pins, tags and notes you add to sessions.                                                                                                                                                                                            | You, in the app or with `skit annotate`             |
+| `~/.sessionkit/pricing.json`                                   | The local pricing table (rates per million tokens for Claude and Gemini models) used to compute API-equivalent value. Never overwritten once created.                                                                                    | The engine on first run, or you by hand             |
 | `~/.sessionkit/models/`                                        | The embedding model, a public file, once downloaded.                                                                                                                                                                                     | `skit embed`                                        |
 | `~/.sessionkit/serve.log`                                      | The archiver's log: times, session ids, record counts and errors, which can name file paths. It is cut back when it passes 50 MB.                                                                                                        | The archiver                                        |
 | `~/.sessionkit/skit.sock`, `*.lock`, `run/`                    | The socket the app talks to, lock files, and a note of the model server's process while it runs.                                                                                                                                         | The archiver                                        |
