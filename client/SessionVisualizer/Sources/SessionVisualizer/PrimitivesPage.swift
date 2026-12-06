@@ -36,7 +36,7 @@ struct PrimitivesPage: View {
                     list(rows, report, state, selected: selected)
                     if let selected {
                         PrimitiveDetail(item: selected, days: state.period.days, state: state)
-                            .frame(width: 390)
+                            .frame(width: 356)
                             .id(selected.id)
                     }
                 }
@@ -178,14 +178,17 @@ private struct ListRow: View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 HStack(spacing: 6) {
-                    // A path is told apart by its end, a name by its start.
-                    Text(PrimitivesContent.name(item)).font(.system(size: 12.5, weight: .semibold)).lineLimit(1).truncationMode(item.kind == "instructions" ? .head : .tail)
+                    // A path is told apart by its end, a name by its start; layoutPriority(1) keeps badges from squeezing names out.
+                    Text(PrimitivesContent.name(item))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(item.kind == "instructions" ? .head : .tail)
                         .foregroundStyle(used || !PrimitivesContent.countsUnused(item.kind) ? palette.ink : palette.ink2)
+                        .layoutPriority(1)
+                    Spacer(minLength: 2)
                     ForEach(PrimitivesContent.harnesses(of: item), id: \.self) { h in
-                        HarnessBadge(harness: h, compact: true)
+                        HarnessBadge(harness: h, compact: true, iconOnly: true)
                     }
-                    if item.builtIn == true { Badge(text: "built in", color: palette.muted) }
-                    if item.definitions.count > 1 { Badge(text: "\(item.definitions.count) places", color: palette.accent) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Text(PrimitivesContent.place(item)).font(.system(size: 12)).foregroundStyle(item.installed ? palette.ink2 : palette.muted)

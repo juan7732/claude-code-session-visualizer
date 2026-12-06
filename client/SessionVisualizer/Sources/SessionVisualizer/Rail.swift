@@ -75,10 +75,10 @@ private struct RailItem: View {
         Button(action: action) {
             VStack(spacing: 3) {
                 Image(systemName: symbol).font(.system(size: 16, weight: .regular)).frame(height: 20)
-                Text(label).font(.label(9.5)).tracking(0.2)
+                Text(label).font(.label(9.5)).tracking(0.1).lineLimit(1).minimumScaleFactor(0.85)
             }
             .foregroundStyle(active ? palette.accent : palette.muted)
-            .frame(width: 48, height: 46)
+            .frame(width: 52, height: 46)
             .background {
                 RoundedRectangle(cornerRadius: Metric.radius, style: .continuous)
                     .fill(active ? palette.panel : (hover ? palette.line : .clear))

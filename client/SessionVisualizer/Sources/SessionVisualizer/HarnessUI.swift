@@ -34,6 +34,7 @@ struct HarnessBadge: View {
     @Environment(\.colorScheme) private var scheme
     var harness: String?
     var compact = false
+    var iconOnly = false
 
     private var isAntigravity: Bool {
         harness?.lowercased() == "antigravity"
@@ -58,16 +59,19 @@ struct HarnessBadge: View {
         HStack(spacing: 3.5) {
             Image(systemName: symbol)
                 .font(.system(size: compact ? 8.5 : 9, weight: .semibold))
-            Text(label)
-                .font(.system(size: compact ? 10 : 10.5, weight: .semibold))
-                .lineLimit(1)
+            if !iconOnly {
+                Text(label)
+                    .font(.system(size: compact ? 10 : 10.5, weight: .semibold))
+                    .lineLimit(1)
+            }
         }
         .foregroundStyle(tint)
-        .padding(.horizontal, compact ? 5.5 : 6.5)
-        .padding(.vertical, compact ? 1.5 : 2)
+        .padding(.horizontal, iconOnly ? 5 : (compact ? 5.5 : 6.5))
+        .padding(.vertical, iconOnly ? 2.5 : (compact ? 1.5 : 2))
         .background(tint.opacity(scheme == .dark ? 0.16 : 0.11), in: Capsule())
         .overlay(Capsule().stroke(tint.opacity(scheme == .dark ? 0.34 : 0.25), lineWidth: 0.8))
         .fixedSize()
+        .help(label)
         .accessibilityLabel("Harness: \(label)")
     }
 }
