@@ -3,11 +3,14 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/home"
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/now"
 	skitsync "github.com/juan7732/claude-code-session-visualizer/sessionkit/sync"
 )
 
@@ -146,4 +149,156 @@ func (s *Server) syncPass(ctx context.Context) {
 		s.Logf("sync (%s): pushed %d, pulled %d, %d vaulted (%d older on server)",
 			cfg.URL, res.Pushed, res.Pulled, res.RemoteVaulted, res.OlderOnServer)
 	}
+}
+
+func (s *Server) localDeviceName() string {
+	cfg, _, err := skitsync.LoadConfig(s.Archive.Home)
+	if err == nil && cfg.Device != "" {
+		return cfg.Device
+	}
+	return home.LocalHost(s.Archive.Home)
+}
+
+// mergedNow overlays live sessions from other personal Macs onto `local` when
+// sync is enabled (#25). Uses a short cached snapshot or a bounded 1.5s fetch
+// so local `GET /v0/now` never stalls when offline.
+func (s *Server) mergedNow(ctx context.Context, local *now.Report, window time.Duration, harness, origin string) *now.Report {
+	cfg, configured, err := skitsync.LoadConfig(s.Archive.Home)
+	dev := cfg.Device
+	if dev == "" {
+		dev = home.LocalHost(s.Archive.Home)
+	}
+	if err != nil || !configured || !cfg.Enabled {
+		if strings.TrimSpace(origin) == "" {
+			return skitsync.MergeLocalAndRemoteNow(local, nil, dev, harness, "", window, local.At)
+		}
+		return skitsync.MergeLocalAndRemoteNow(local, nil, dev, harness, origin, window, local.At)
+	}
+
+	s.nowSyncMu.Lock()
+	cached := s.remoteNow
+	fresh := cached != nil && time.Since(s.remoteNowAt) <= 4*time.Second
+	backedOff := !s.remoteNowFailed.IsZero() && time.Since(s.remoteNowFailed) < 15*time.Second
+	hc := s.nowHTTP
+	s.nowSyncMu.Unlock()
+
+	if !fresh && !backedOff {
+		fetched, fErr := skitsync.FetchRemoteNow(ctx, s.Archive.Home, int(skitsync.NowMaxWindow/time.Minute), hc)
+		s.nowSyncMu.Lock()
+		if fErr == nil && fetched != nil {
+			s.remoteNow = fetched
+			s.remoteNowAt = time.Now()
+			s.remoteNowFailed = time.Time{}
+			cached = fetched
+		} else {
+			s.remoteNowFailed = time.Now()
+		}
+		s.nowSyncMu.Unlock()
+	}
+
+	return skitsync.MergeLocalAndRemoteNow(local, cached, dev, harness, origin, window, local.At)
+}
+
+// NowPushEvery keeps `skitd` updated with this Mac's live `Now` state (#25):
+// pushes immediately when a session's state/tool/focus changes, every 15s while
+// any session is running or has a warm prompt cache, and every 60s when idle.
+func (s *Server) NowPushEvery(ctx context.Context) {
+	tick := time.NewTicker(5 * time.Second)
+	defer tick.Stop()
+	// Initial push shortly after startup so skitd sees this Mac right away.
+	s.nowPushTick(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			s.nowPushTick(ctx)
+		}
+	}
+}
+
+func (s *Server) nowPushTick(ctx context.Context) {
+	cfg, configured, err := skitsync.LoadConfig(s.Archive.Home)
+	if err != nil || !configured || !cfg.Enabled {
+		return
+	}
+
+	s.nowSyncMu.Lock()
+	if !s.remoteNowFailed.IsZero() && time.Since(s.remoteNowFailed) < 30*time.Second {
+		s.nowSyncMu.Unlock()
+		return
+	}
+	lastPush := s.lastNowPushAt
+	lastSig := s.lastNowSig
+	hc := s.nowPushHTTP
+	s.nowSyncMu.Unlock()
+
+	rep, err := s.Inspect()
+	if err != nil {
+		return
+	}
+	rep = s.Archive.FilterCatalog(rep)
+	localRep, err := s.Now.Read(rep, now.Options{
+		Window: skitsync.NowMaxWindow,
+		Device: cfg.Device,
+		Known:  s.Archive.Known,
+	})
+	if err != nil {
+		return
+	}
+
+	sig, activeOrWarm := nowStateSignature(localRep)
+	sincePush := time.Since(lastPush)
+	changed := sig != lastSig
+	minInterval := 60 * time.Second
+	if activeOrWarm {
+		minInterval = 15 * time.Second
+	}
+	if !changed && !lastPush.IsZero() && sincePush < minInterval {
+		return
+	}
+
+	merged, pushErr := skitsync.PushNow(ctx, s.Archive.Home, skitsync.NowSnapshot{
+		Device:         cfg.Device,
+		At:             localRep.At,
+		WindowMinutes:  localRep.WindowMinutes,
+		Sessions:       localRep.Sessions,
+		RunningOutside: localRep.RunningOutside,
+	}, hc)
+
+	s.nowSyncMu.Lock()
+	defer s.nowSyncMu.Unlock()
+	if pushErr != nil {
+		s.remoteNowFailed = time.Now()
+		if msg := pushErr.Error(); msg != s.lastNowErr {
+			s.lastNowErr = msg
+			s.Logf("now-sync (%s): %v", cfg.URL, pushErr)
+		}
+		return
+	}
+	s.lastNowErr = ""
+	s.remoteNowFailed = time.Time{}
+	s.lastNowPushAt = time.Now()
+	s.lastNowSig = sig
+	if merged != nil {
+		s.remoteNow = merged
+		s.remoteNowAt = time.Now()
+	}
+}
+
+func nowStateSignature(rep *now.Report) (string, bool) {
+	if rep == nil {
+		return "", false
+	}
+	var b strings.Builder
+	activeOrWarm := false
+	fmt.Fprintf(&b, "out:%d;", rep.RunningOutside)
+	for _, s := range rep.Sessions {
+		if s.Running || (s.Cache != nil && s.Cache.SecondsLeft > 0) {
+			activeOrWarm = true
+		}
+		fmt.Fprintf(&b, "%s|%t|%s|%s|%s|%d|%d;",
+			s.ID, s.Running, s.State, s.Focus, s.WaitingFor, len(s.Tools), s.LastAt.Unix())
+	}
+	return b.String(), activeOrWarm
 }

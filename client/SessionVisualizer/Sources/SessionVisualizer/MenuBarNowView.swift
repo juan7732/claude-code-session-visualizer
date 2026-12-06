@@ -239,6 +239,13 @@ private struct MenuBarSessionRow: View {
                     .foregroundStyle(palette.muted)
                     .lineLimit(1)
                     .truncationMode(.head)
+                if session.remote == true, let orig = session.originHost, !orig.isEmpty {
+                    Text(orig)
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(palette.ink2)
+                        .padding(.horizontal, 5).padding(.vertical, 1.5)
+                        .background(palette.panel2, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                }
                 HarnessBadge(harness: session.harness, compact: true)
             }
 

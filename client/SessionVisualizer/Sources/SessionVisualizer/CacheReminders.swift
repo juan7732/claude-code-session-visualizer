@@ -123,11 +123,12 @@ final class CacheReminders {
         for session in report.sessions {
             let warm = Self.isWarm(session, lead: lead, now: now)
             let isImplicit = session.cache?.implicit == true
+            let isRemote = session.remote == true
             // DECISION: Gemini's implicit server-side cache carries zero write
-            // surcharge and has a soft ~1h window rather than a hard cliff, so
-            // default reminders never auto-bounce the Dock for it unless the
-            // person explicitly clicked the bell on that card.
-            let shouldArm = isImplicit
+            // surcharge and has a soft ~1h window rather than a hard cliff, and
+            // remote Macs already arm their own local reminders, so default
+            // reminders do not auto-bounce the Dock for either unless opted in.
+            let shouldArm = (isImplicit || isRemote)
                 ? (warm && optedIn.contains(session.id))
                 : (autoArm ? (warm && !muted.contains(session.id)) : optedIn.contains(session.id))
             if shouldArm {

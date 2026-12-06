@@ -16,11 +16,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/annotate"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/archive"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/catalog"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/home"
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/now"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/search"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/stats"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/store"
@@ -42,6 +45,10 @@ type VaultServer struct {
 	Version string
 	Device  string
 	Logf    func(string, ...any)
+
+	nowMu      sync.Mutex
+	nowLoaded  bool
+	nowDevices map[string]NowSnapshot
 }
 
 // Handler returns the HTTP handler for `skitd`.
@@ -55,10 +62,13 @@ func (v *VaultServer) Handler() http.Handler {
 	// Sync API (`/sync/v0/*`)
 	mux.HandleFunc("GET /sync/v0/manifest", v.requireAuth(v.manifest, false))
 	mux.HandleFunc("POST /sync/v0/state", v.requireAuth(v.syncState, false))
+	mux.HandleFunc("GET /sync/v0/now", v.requireAuth(v.syncNowGet, false))
+	mux.HandleFunc("PUT /sync/v0/now", v.requireAuth(v.syncNowPut, false))
 	mux.HandleFunc("GET /sync/v0/sessions/{id}", v.requireAuth(v.getBundle, false))
 	mux.HandleFunc("PUT /sync/v0/sessions/{id}", v.requireAuth(v.putBundle, false))
 
 	// Read-only Web Vault JSON API (`/vault/v0/*`)
+	mux.HandleFunc("GET /vault/v0/now", v.requireAuth(v.vaultNow, true))
 	mux.HandleFunc("GET /vault/v0/overview", v.requireAuth(v.vaultOverview, true))
 	mux.HandleFunc("GET /vault/v0/sessions", v.requireAuth(v.vaultSessions, true))
 	mux.HandleFunc("GET /vault/v0/sessions/{id}", v.requireAuth(v.vaultSessionDetail, true))
@@ -282,6 +292,118 @@ func (v *VaultServer) putBundle(w http.ResponseWriter, r *http.Request) {
 		v.Logf("sync put %s (%s from %s): %s (%d records)", b.ID[:min(8, len(b.ID))], b.Project, b.OriginHost, res.Action, res.Records)
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// ─── Multi-Machine Live Now (`/sync/v0/now` and `/vault/v0/now`, #25) ────────
+
+func (v *VaultServer) ensureNowLoadedLocked() {
+	if v.nowLoaded {
+		return
+	}
+	v.nowDevices = loadNowStore(v.Archive.Home)
+	v.nowLoaded = true
+}
+
+func (v *VaultServer) snapshotNowEntries() map[string]NowSnapshot {
+	v.nowMu.Lock()
+	defer v.nowMu.Unlock()
+	v.ensureNowLoadedLocked()
+	cp := make(map[string]NowSnapshot, len(v.nowDevices))
+	for k, val := range v.nowDevices {
+		cp[k] = val
+	}
+	return cp
+}
+
+func (v *VaultServer) vaultedIDSet() map[string]bool {
+	rows, err := v.Archive.Store.Sessions()
+	if err != nil {
+		return nil
+	}
+	forgotten := v.Archive.ForgottenSet()
+	set := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		if r.Archived() && !forgotten[r.ID] {
+			set[r.ID] = true
+		}
+	}
+	return set
+}
+
+func (v *VaultServer) syncNowPut(w http.ResponseWriter, r *http.Request) {
+	reader := io.LimitReader(r.Body, 8<<20)
+	var body io.Reader = reader
+	if strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") {
+		gz, err := gzip.NewReader(reader)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid gzip body"})
+			return
+		}
+		defer gz.Close()
+		body = io.LimitReader(gz, 8<<20)
+	}
+	var snap NowSnapshot
+	if err := json.NewDecoder(body).Decode(&snap); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	dev := home.NormalizeHost(snap.Device)
+	if dev == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "device is required"})
+		return
+	}
+	nowAt := time.Now().UTC()
+	snap.Device = dev
+	snap.ReceivedAt = nowAt
+	if snap.At.IsZero() {
+		snap.At = nowAt
+	}
+	for i := range snap.Sessions {
+		if snap.Sessions[i].OriginHost == "" {
+			snap.Sessions[i].OriginHost = dev
+		}
+	}
+
+	v.nowMu.Lock()
+	v.ensureNowLoadedLocked()
+	v.nowDevices[dev] = snap
+	entries := make(map[string]NowSnapshot, len(v.nowDevices))
+	for k, val := range v.nowDevices {
+		entries[k] = val
+	}
+	saveNowStore(v.Archive.Home, entries)
+	v.nowMu.Unlock()
+
+	rep := BuildHubNowReport(entries, v.deviceName(), NowMaxWindow, "", "", v.vaultedIDSet(), nowAt)
+	writeJSONMaybeGzip(w, r, http.StatusOK, rep)
+}
+
+func (v *VaultServer) syncNowGet(w http.ResponseWriter, r *http.Request) {
+	v.serveHubNow(w, r, NowMaxWindow)
+}
+
+func (v *VaultServer) vaultNow(w http.ResponseWriter, r *http.Request) {
+	v.serveHubNow(w, r, now.DefaultWindow)
+}
+
+func (v *VaultServer) serveHubNow(w http.ResponseWriter, r *http.Request, defWindow time.Duration) {
+	harness := r.URL.Query().Get("harness")
+	if !archive.ValidHarness(harness) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown harness"})
+		return
+	}
+	window := defWindow
+	if m := r.URL.Query().Get("minutes"); m != "" {
+		minutes, err := strconv.Atoi(m)
+		if err != nil || minutes <= 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "minutes must be positive"})
+			return
+		}
+		window = time.Duration(minutes) * time.Minute
+	}
+	entries := v.snapshotNowEntries()
+	rep := BuildHubNowReport(entries, v.deviceName(), window, harness, r.URL.Query().Get("origin"), v.vaultedIDSet(), time.Now().UTC())
+	writeJSONMaybeGzip(w, r, http.StatusOK, rep)
 }
 
 // ─── Read-Only Web Vault API (`/vault/v0/*`) ─────────────────────────────────

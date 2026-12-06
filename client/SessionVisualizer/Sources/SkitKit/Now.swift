@@ -7,15 +7,35 @@ public struct NowReport: Codable, Sendable, Equatable {
     /// The moment the engine looked.
     public var at: Date
     public var windowMinutes: Int
+    /// Name of the machine answering (`mbp-1`, `air`, `jojo-3`).
+    public var device: String?
+    /// Personal Macs reporting live Now state (#25).
+    @EmptyWhenNull public var devices: [DeviceStatus]
     /// Sessions that did something in the window, the latest first.
     @EmptyWhenNull public var sessions: [Session]
     /// Sessions whose process runs and that did nothing in the window.
     public var runningOutsideWindow: Int
 
     enum CodingKeys: String, CodingKey {
-        case at, sessions
+        case at, device, devices, sessions
         case windowMinutes = "window_minutes"
         case runningOutsideWindow = "running_outside_window"
+    }
+
+    /// One machine reporting live Now state (#25).
+    public struct DeviceStatus: Codable, Sendable, Equatable, Identifiable {
+        public var id: String { device }
+        public var device: String
+        public var updatedAt: Date
+        public var stale: Bool?
+        public var active: Int
+        public var inWindow: Int
+
+        enum CodingKeys: String, CodingKey {
+            case device, stale, active
+            case updatedAt = "updated_at"
+            case inWindow = "in_window"
+        }
     }
 
     /// What a session is doing.
@@ -46,6 +66,12 @@ public struct NowReport: Codable, Sendable, Equatable {
         public var harness: String?
         /// The slug Claude Code files the session under; empty for a process with no transcript yet.
         public var project: String?
+        /// Machine where this session runs (`mbp-1`, `air`, etc.; #25).
+        public var originHost: String?
+        /// True when reported by another personal Mac via `skitd` (#25).
+        public var remote: Bool?
+        /// True when `skitd` already holds an archived copy of this session (#25).
+        public var vaulted: Bool?
         /// Where the session started; `workDir` is where its last record was written from.
         public var cwd: String?
         public var workDir: String?
@@ -83,7 +109,8 @@ public struct NowReport: Codable, Sendable, Equatable {
         public var bytes: Int?
 
         enum CodingKeys: String, CodingKey {
-            case id, harness, project, cwd, title, running, name, entrypoint, pid, state, since, focus, tools, said, model, cache, host, bytes
+            case id, harness, project, remote, vaulted, cwd, title, running, name, entrypoint, pid, state, since, focus, tools, said, model, cache, host, bytes
+            case originHost = "origin_host"
             case workDir = "work_dir"
             case lastTool = "last_tool"
             case maybeWaitingForPermission = "maybe_waiting_for_permission"

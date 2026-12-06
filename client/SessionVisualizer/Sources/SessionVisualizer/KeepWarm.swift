@@ -27,8 +27,9 @@ nonisolated enum KeepWarm {
         case failed(String)
     }
 
-    /// True when the session currently has a warm prompt cache worth keeping alive.
+    /// True when the session currently has a warm prompt cache on this Mac worth keeping alive.
     static func canKeepWarm(_ session: NowReport.Session, now: Date) -> Bool {
+        if session.remote == true { return false }
         guard let cache = session.cache, cache.ttlSeconds > 0, let expires = cache.expiresAt else { return false }
         return expires > now
     }

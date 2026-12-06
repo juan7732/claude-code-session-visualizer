@@ -43,10 +43,21 @@ const (
 	StateClosed = "closed"
 )
 
+// DeviceStatus summarises one machine reporting live Now state (#25).
+type DeviceStatus struct {
+	Device    string    `json:"device"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Stale     bool      `json:"stale,omitempty"`
+	Active    int       `json:"active"`
+	InWindow  int       `json:"in_window"`
+}
+
 // Report is what `skit now` prints and GET /v0/now returns.
 type Report struct {
-	At            time.Time `json:"at"`
-	WindowMinutes int       `json:"window_minutes"`
+	At            time.Time      `json:"at"`
+	WindowMinutes int            `json:"window_minutes"`
+	Device        string         `json:"device,omitempty"`
+	Devices       []DeviceStatus `json:"devices,omitempty"`
 	// Sessions are the ones that did something in the window, the latest first.
 	Sessions []Session `json:"sessions"`
 	// RunningOutside counts sessions whose process runs and that did nothing in the window.
@@ -55,9 +66,12 @@ type Report struct {
 
 // Session is one session at work, or lately at work.
 type Session struct {
-	ID      string `json:"id"`
-	Harness string `json:"harness"`
-	Project string `json:"project"` // the slug Claude Code files it under
+	ID         string `json:"id"`
+	Harness    string `json:"harness"`
+	Project    string `json:"project"`               // the slug Claude Code files it under
+	OriginHost string `json:"origin_host,omitempty"` // machine where this session runs (#25)
+	Remote     bool   `json:"remote,omitempty"`      // true when reported by another machine via skitd (#25)
+	Vaulted    bool   `json:"vaulted,omitempty"`     // true on skitd when an archived copy is already available (#25)
 	// Cwd is the directory the session started in, when the process or the
 	// index says; WorkDir is where its last record was written from.
 	Cwd     string `json:"cwd,omitempty"`
@@ -147,6 +161,8 @@ type Options struct {
 	Window time.Duration
 	// Harness narrows the report to "claude" or "antigravity" when non-empty.
 	Harness string
+	// Device names this machine (`mbp-1`, `air`, etc.) when stamping OriginHost (#25).
+	Device string
 	// Now is the moment asked about; zero is the clock's.
 	Now time.Time
 	// Known says what the index holds of a session: its title, for a
@@ -196,7 +212,7 @@ func (r *Reader) Read(rep *catalog.Report, opt Options) (*Report, error) {
 	if window <= 0 {
 		window = DefaultWindow
 	}
-	out := &Report{At: now.UTC(), WindowMinutes: int(window / time.Minute), Sessions: []Session{}}
+	out := &Report{At: now.UTC(), WindowMinutes: int(window / time.Minute), Device: opt.Device, Sessions: []Session{}}
 
 	alive := r.aliveFunc()
 	// One process per session: when two files name the same session (a process
@@ -357,6 +373,13 @@ func (r *Reader) Read(rep *catalog.Report, opt Options) (*Report, error) {
 				Host: r.hostOf(rep.ClaudeDir, proc.PID, proc.StartedAt, proc.Cwd, now)})
 		}
 	}
+	if opt.Device != "" {
+		for i := range out.Sessions {
+			if out.Sessions[i].OriginHost == "" {
+				out.Sessions[i].OriginHost = opt.Device
+			}
+		}
+	}
 	sort.SliceStable(out.Sessions, func(i, j int) bool {
 		a, b := out.Sessions[i], out.Sessions[j]
 		if !a.LastAt.Equal(b.LastAt) {
@@ -366,6 +389,33 @@ func (r *Reader) Read(rep *catalog.Report, opt Options) (*Report, error) {
 	})
 	r.forget(keep, live)
 	return out, nil
+}
+
+// RefreshSessionForClock updates cache countdowns to `nowAt` and, when a
+// reporting machine has gone quiet (`stale == true`), avoids claiming a stale
+// running process is still mid-turn while preserving server-side prompt cache
+// expiry (#25).
+func RefreshSessionForClock(s Session, nowAt time.Time, stale bool) Session {
+	if s.Cache != nil && s.Cache.ExpiresAt != nil {
+		cp := *s.Cache
+		if left := cp.ExpiresAt.Sub(nowAt); left > 0 {
+			cp.SecondsLeft = int(left / time.Second)
+		} else {
+			cp.SecondsLeft = 0
+		}
+		s.Cache = &cp
+	}
+	if stale && s.Running {
+		s.Running = false
+		s.State = StateClosed
+		s.WaitingFor = ""
+		s.MaybePermission = false
+		s.Tools = nil
+		if !s.LastAt.IsZero() {
+			s.Since = s.LastAt
+		}
+	}
+	return s
 }
 
 // decide sets what the session is doing from what its process says and what

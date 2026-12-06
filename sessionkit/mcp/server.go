@@ -134,7 +134,7 @@ func (s *Server) dispatch(ctx context.Context, method string, raw json.RawMessag
 		}
 		ver := s.Version
 		if ver == "" {
-			ver = "0.6.0"
+			ver = "0.6.1"
 		}
 		return map[string]any{
 			"protocolVersion": proto,

@@ -73,6 +73,7 @@ func (a *Archive) ReconcileSuperseded() (map[string]string, error) {
 		msgSet     map[string]bool
 	}
 	var all []info
+	hasRecovered := false
 	for _, r := range rows {
 		if forgotten[r.ID] {
 			continue
@@ -87,6 +88,9 @@ func (a *Archive) ReconcileSuperseded() (map[string]string, error) {
 			continue
 		}
 		rec := r.Recovered || aux.Recovered
+		if rec {
+			hasRecovered = true
+		}
 		var set map[string]bool
 		if rec && len(aux.TeleportMsgIDs) > 0 {
 			set = make(map[string]bool, len(aux.TeleportMsgIDs))
@@ -102,6 +106,9 @@ func (a *Archive) ReconcileSuperseded() (map[string]string, error) {
 			msgCount:   aux.MessageIDCount,
 			msgSet:     set,
 		})
+	}
+	if !hasRecovered {
+		return map[string]string{}, nil
 	}
 
 	updates := map[string]string{}
@@ -465,9 +472,9 @@ func (a *Archive) ImportBundle(b *SessionBundle, opt Options) (Result, error) {
 	if err := a.Store.SetArchive(b.ID, st); err != nil {
 		return res, err
 	}
-	if fullSess.Recovered {
-		_, _ = a.ReconcileSuperseded()
-	}
+	// Always reconcile: an incoming native session can supersede a recovered
+	// teleport pull that arrived earlier from another Mac (#15).
+	_, _ = a.ReconcileSuperseded()
 	res.Project = sum.Project
 	res.Action = "archived"
 	if row != nil && row.Archived() {

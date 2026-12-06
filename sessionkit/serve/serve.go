@@ -81,6 +81,16 @@ type Server struct {
 	syncMu      sync.Mutex
 	lastSyncErr string
 
+	nowSyncMu       sync.Mutex
+	remoteNow       *now.Report
+	remoteNowAt     time.Time
+	remoteNowFailed time.Time
+	lastNowPushAt   time.Time
+	lastNowSig      string
+	lastNowErr      string
+	nowHTTP         *http.Client
+	nowPushHTTP     *http.Client
+
 	annMu   sync.Mutex
 	started time.Time
 }

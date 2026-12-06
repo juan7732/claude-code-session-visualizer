@@ -633,6 +633,7 @@ final class WindowState {
     var filterOrigin: String?
     var filterHarness = HarnessFilter.all
     var nowHarness = HarnessFilter.all
+    var nowOrigin: String?
 
     var sessionID: String? {
         if case .session(let id) = page { id } else { nil }

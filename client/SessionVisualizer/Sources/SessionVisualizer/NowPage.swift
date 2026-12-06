@@ -17,9 +17,10 @@ struct NowPage: View {
                 header
                 switch store.now {
                 case .loaded(let report):
-                    let visible = report.sessions.filter { window.nowHarness.matches($0.harness) }
+                    let visible = NowContent.filtered(report.sessions, harness: window.nowHarness, origin: window.nowOrigin)
+                    let multiMac = NowContent.origins(report).count > 1
                     if visible.isEmpty {
-                        Text(report.sessions.isEmpty ? NowContent.nothing(report) : "No \(window.nowHarness.label) session was active in \(NowContent.span(report.windowMinutes)).")
+                        Text(report.sessions.isEmpty ? NowContent.nothing(report) : "No matching session was active in \(NowContent.span(report.windowMinutes)).")
                             .font(.system(size: 13)).foregroundStyle(palette.muted).padding(.top, 20)
                     } else {
                         // The cards count by themselves: a second is a redraw of a handful of cards.
@@ -27,7 +28,7 @@ struct NowPage: View {
                             // One lazy grid, and nothing lazy inside a card.
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 340, maximum: 560), spacing: 14, alignment: .top)], alignment: .leading, spacing: 14) {
                                 ForEach(NowContent.ordered(visible)) { session in
-                                    NowCard(session: session, now: Snapshot.active ? report.at : clock.date)
+                                    NowCard(session: session, now: Snapshot.active ? report.at : clock.date, showOrigin: multiMac || session.remote == true)
                                 }
                             }
                         }
@@ -58,7 +59,7 @@ struct NowPage: View {
             Text("Now").font(.display(28))
             HStack(spacing: 12) {
                 if case .loaded(let report) = store.now {
-                    Text(NowContent.stamp(report, filter: window.nowHarness)).font(.system(size: 13)).foregroundStyle(palette.muted)
+                    Text(NowContent.stamp(report, filter: window.nowHarness, origin: window.nowOrigin)).font(.system(size: 13)).foregroundStyle(palette.muted)
                 }
                 Spacer()
                 HarnessFilterBar(selection: $window.nowHarness)
@@ -68,6 +69,19 @@ struct NowPage: View {
                     Text("A day").tag(1440)
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
+            }
+            if case .loaded(let report) = store.now {
+                let origins = NowContent.origins(report)
+                if origins.count > 1 {
+                    HStack(spacing: 5) {
+                        Chip(title: "All Macs", on: window.nowOrigin == nil) { window.nowOrigin = nil }
+                        ForEach(origins, id: \.host) { item in
+                            Chip(title: item.stale ? "\(item.host) · offline" : "\(item.host) \(item.count)", on: window.nowOrigin == item.host) {
+                                window.nowOrigin = window.nowOrigin == item.host ? nil : item.host
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -79,6 +93,7 @@ private struct NowCard: View {
     @Environment(\.palette) private var palette
     var session: NowReport.Session
     var now: Date
+    var showOrigin = false
     @State private var hover = false
     @State private var keepingWarm = false
 
@@ -100,6 +115,13 @@ private struct NowCard: View {
                 Text(NowContent.elapsed(from: session.since, to: now) + (session.state == .closed ? " ago" : "")).font(.system(size: 12.5)).monospacedDigit().foregroundStyle(palette.muted)
                 Spacer(minLength: 4)
                 Text(NowContent.place(session)).font(.system(size: 11.5)).foregroundStyle(palette.muted).lineLimit(1).truncationMode(.head)
+                if showOrigin, let orig = session.originHost, !orig.isEmpty {
+                    Text(orig)
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(palette.ink2)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(palette.panel2, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
                 HarnessBadge(harness: session.harness, compact: true)
             }
             Text(NowContent.title(session)).font(.system(size: 15, weight: .semibold)).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
@@ -150,7 +172,7 @@ private struct NowCard: View {
                     .help("Send or copy a short message to keep this prompt cache warm")
                 }
                 Spacer(minLength: 4)
-                if let project = session.project, !project.isEmpty {
+                if let project = session.project, !project.isEmpty, session.remote != true || store.sessionsByID[session.id] != nil {
                     Button("Details") { window.open(session: session.id, view: .summary) }
                         .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(palette.muted).lineLimit(1).fixedSize()
                         .help("Open this session here: its summary, transcript, canvas, timeline and files")
@@ -189,11 +211,15 @@ private struct NowCard: View {
                 Button(HostContent.title(host)) { HostOpener.open(host) }
                 Divider()
             }
-            Button("Open Its Summary") { window.open(session: session.id, view: .summary) }
-            Button("Open the Transcript at Its End") { window.open(session: session.id, view: .transcript) }
+            if session.remote != true || store.sessionsByID[session.id] != nil {
+                Button("Open Its Summary") { window.open(session: session.id, view: .summary) }
+                Button("Open the Transcript at Its End") { window.open(session: session.id, view: .transcript) }
+            }
             if let cwd = session.cwd {
-                Divider()
-                Button("Reveal Its Folder in Finder") { FileOpener.reveal(cwd) }
+                if session.remote != true {
+                    Divider()
+                    Button("Reveal Its Folder in Finder") { FileOpener.reveal(cwd) }
+                }
                 Button("Copy Its Folder's Path") { Exporter.copy(cwd) }
             }
         }
@@ -270,9 +296,34 @@ nonisolated enum NowContent {
 
     static func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
 
+    static func filtered(_ sessions: [NowReport.Session], harness: HarnessFilter = .all, origin: String? = nil) -> [NowReport.Session] {
+        sessions.filter { s in
+            guard harness.matches(s.harness) else { return false }
+            if let origin, !origin.isEmpty {
+                return s.originHost == origin
+            }
+            return true
+        }
+    }
+
+    static func origins(_ report: NowReport) -> [(host: String, count: Int, stale: Bool)] {
+        var counts: [String: Int] = [:]
+        var staleMap: [String: Bool] = [:]
+        for d in report.devices where !d.device.isEmpty {
+            counts[d.device, default: 0] = 0
+            staleMap[d.device] = d.stale == true
+        }
+        for s in report.sessions {
+            if let h = s.originHost, !h.isEmpty {
+                counts[h, default: 0] += 1
+            }
+        }
+        return counts.keys.sorted().map { (host: $0, count: counts[$0] ?? 0, stale: staleMap[$0] ?? false) }
+    }
+
     /// "3 sessions at work in the last hour: 1 waiting for you, 1 working, 1 closed."
-    static func stamp(_ report: NowReport, filter: HarnessFilter = .all) -> String {
-        let sessions = report.sessions.filter { filter.matches($0.harness) }
+    static func stamp(_ report: NowReport, filter: HarnessFilter = .all, origin: String? = nil) -> String {
+        let sessions = filtered(report.sessions, harness: filter, origin: origin)
         let window = span(report.windowMinutes)
         guard !sessions.isEmpty else { return "Nothing was at work in \(window)." }
         let blocked = sessions.filter { $0.state == .blocked }.count

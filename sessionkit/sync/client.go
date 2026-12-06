@@ -288,6 +288,16 @@ func Sync(ctx context.Context, arch *archive.Archive, opt RunOptions) (RunResult
 		}
 	}
 
+	// Reconcile superseded recovered pulls even when both archives were already
+	// present locally (e.g. a native session pulled before this version).
+	if supMap, rErr := arch.ReconcileSuperseded(); rErr == nil && len(supMap) > 0 {
+		for i := range catalogItems {
+			if sup := supMap[catalogItems[i].ID]; sup != "" {
+				catalogItems[i].SupersededBy = sup
+			}
+		}
+	}
+
 	sort.Slice(catalogItems, func(i, j int) bool { return catalogItems[i].LastAt.After(catalogItems[j].LastAt) })
 	res.RemoteVaulted = len(catalogItems)
 	_ = SaveRemoteCatalog(arch.Home, catalogItems)

@@ -107,7 +107,8 @@ func (s *Server) now(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown harness %q (one of: claude, antigravity)", harness))
 		return
 	}
-	opt := now.Options{Known: s.Archive.Known, Harness: harness}
+	dev := s.localDeviceName()
+	opt := now.Options{Known: s.Archive.Known, Harness: harness, Device: dev}
 	if m := r.URL.Query().Get("minutes"); m != "" {
 		minutes, err := strconv.Atoi(m)
 		if err != nil || minutes <= 0 {
@@ -126,6 +127,9 @@ func (s *Server) now(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if r.URL.Query().Get("local") != "1" {
+		out = s.mergedNow(r.Context(), out, opt.Window, harness, r.URL.Query().Get("origin"))
 	}
 	writeJSON(w, http.StatusOK, out)
 }

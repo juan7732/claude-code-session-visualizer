@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -11,13 +12,16 @@ import (
 
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/archive"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/catalog"
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/home"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/now"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/stats"
+	skitsync "github.com/juan7732/claude-code-session-visualizer/sessionkit/sync"
 )
 
 func newNow() *cobra.Command {
 	var minutes int
-	var harness string
+	var harness, origin string
+	var localOnly bool
 	cmd := &cobra.Command{
 		Use:   "now",
 		Short: "Sessions at work: what each is doing at this moment, and how long its prompt cache will last",
@@ -47,16 +51,33 @@ has been running for a while.`,
 			if err != nil {
 				return err
 			}
-			opt := now.Options{Window: time.Duration(minutes) * time.Minute, Harness: harness}
+			window := time.Duration(minutes) * time.Minute
+			opt := now.Options{Window: window, Harness: harness}
+			var homeDir string
 			// The index names sessions Claude Code has not titled in the tail; it is not needed otherwise.
 			if a, err := archive.Open(); err == nil {
 				defer a.Close()
+				homeDir = a.Home
 				rep = a.FilterCatalog(rep)
 				opt.Known = func(id string) (string, string) { return a.Known(id) }
+			} else if d, dErr := home.Dir(); dErr == nil {
+				homeDir = d
 			}
+			dev := home.LocalHost(homeDir)
+			if cfg, _, cErr := skitsync.LoadConfig(homeDir); cErr == nil && cfg.Device != "" {
+				dev = cfg.Device
+			}
+			opt.Device = dev
 			out, err := (&now.Reader{}).Read(rep, opt)
 			if err != nil {
 				return err
+			}
+			if !localOnly && homeDir != "" {
+				var remote *now.Report
+				if cfg, configured, cErr := skitsync.LoadConfig(homeDir); cErr == nil && configured && cfg.Enabled {
+					remote, _ = skitsync.FetchRemoteNow(context.Background(), homeDir, int(skitsync.NowMaxWindow/time.Minute), nil)
+				}
+				out = skitsync.MergeLocalAndRemoteNow(out, remote, dev, harness, origin, window, out.At)
 			}
 			if jsonWanted(cmd) {
 				return writeJSON(cmd.OutOrStdout(), out)
@@ -67,6 +88,8 @@ has been running for a while.`,
 	}
 	cmd.Flags().IntVar(&minutes, "minutes", int(now.DefaultWindow/time.Minute), "how far back a session must have done something")
 	cmd.Flags().StringVar(&harness, "harness", "", "only sessions from this harness: claude or antigravity")
+	cmd.Flags().StringVar(&origin, "origin", "", "only sessions running on this machine (e.g. mbp-1, air)")
+	cmd.Flags().BoolVar(&localOnly, "local", false, "only sessions on this machine (do not query skitd)")
 	return cmd
 }
 
@@ -87,7 +110,11 @@ func printNow(w io.Writer, rep *now.Report) {
 		if title == "" {
 			title = s.ID[:min(8, len(s.ID))]
 		}
-		fmt.Fprintf(w, "\n%s  %s\n", s.ID[:min(8, len(s.ID))], truncate(title, 70))
+		tag := ""
+		if s.OriginHost != "" {
+			tag = " [" + s.OriginHost + "]"
+		}
+		fmt.Fprintf(w, "\n%s%s  %s\n", s.ID[:min(8, len(s.ID))], tag, truncate(title, 70))
 		var state string
 		switch s.State {
 		case now.StateModel:

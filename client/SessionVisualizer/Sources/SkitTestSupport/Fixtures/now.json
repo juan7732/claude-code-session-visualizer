@@ -1,11 +1,21 @@
 {
   "at": "2026-11-10T12:00:00Z",
   "window_minutes": 600,
+  "device": "fixture-mac",
+  "devices": [
+    {
+      "device": "fixture-mac",
+      "updated_at": "2026-12-06T12:03:37.126622Z",
+      "active": 3,
+      "in_window": 5
+    }
+  ],
   "sessions": [
     {
       "id": "bbbbbbbb-0000-0000-0000-000000000002",
       "harness": "claude",
       "project": "-Users-me-work",
+      "origin_host": "fixture-mac",
       "running": false,
       "state": "closed",
       "since": "2026-11-10T11:59:00Z",
@@ -16,6 +26,7 @@
       "id": "eeeeeeee-0000-0000-0000-000000000005",
       "harness": "antigravity",
       "project": "-Users-me-work",
+      "origin_host": "fixture-mac",
       "cwd": "/Users/me/work",
       "work_dir": "/Users/me/work",
       "title": "Unified Antigravity fixture",
@@ -64,6 +75,7 @@
       "id": "dddddddd-0000-0000-0000-000000000004",
       "harness": "claude",
       "project": "-Users-me-work",
+      "origin_host": "fixture-mac",
       "cwd": "/fixture/home/proj",
       "work_dir": "/fixture/home/proj",
       "title": "Deploy to staging",
@@ -106,6 +118,7 @@
       "id": "cccccccc-0000-0000-0000-000000000003",
       "harness": "claude",
       "project": "-Users-me-work",
+      "origin_host": "fixture-mac",
       "cwd": "/Users/me/work",
       "work_dir": "/Users/me/work",
       "title": "Read the docs, then commit.",
@@ -152,6 +165,7 @@
       "id": "aaaaaaaa-0000-0000-0000-000000000001",
       "harness": "claude",
       "project": "-Users-me-work",
+      "origin_host": "fixture-mac",
       "cwd": "/Users/xxxx/work",
       "work_dir": "/Users/xxxx/work/sub",
       "title": "Synthetic basics",

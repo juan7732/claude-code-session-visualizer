@@ -317,9 +317,7 @@ func (a *Archive) Ingest(l catalog.Located, opt Options) (Result, error) {
 	if err := a.Store.SetArchive(l.File.ID, st); err != nil {
 		return res, err
 	}
-	if s.Recovered {
-		_, _ = a.ReconcileSuperseded()
-	}
+	_, _ = a.ReconcileSuperseded()
 	res.Action = "archived"
 	if row != nil && row.Archived() {
 		res.Action = "updated"

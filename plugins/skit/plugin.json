@@ -1,7 +1,7 @@
 {
   "name": "skit",
   "displayName": "SessionKit",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Local-first archive, meaning search, live activity, chapters, and artifact explorer across Claude Code and Antigravity sessions.",
   "author": {
     "name": "SessionKit"

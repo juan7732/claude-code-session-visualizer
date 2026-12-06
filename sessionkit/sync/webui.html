@@ -19,6 +19,8 @@
         --claude: #d98354;
         --ag: #57b5ff;
         --ok: #3ecf8e;
+        --warn: #f2b042;
+        --err: #ff6b6b;
       }
       @media (prefers-color-scheme: light) {
         :root {
@@ -34,6 +36,8 @@
           --claude: #b85d2b;
           --ag: #0d7bd4;
           --ok: #1b9e63;
+          --warn: #c77c0b;
+          --err: #d63333;
         }
       }
       * {
@@ -58,7 +62,7 @@
         z-index: 10;
         background: var(--panel);
         border-bottom: 1px solid var(--line);
-        padding: 12px 16px;
+        padding: 10px 16px;
         display: flex;
         flex-wrap: wrap;
         gap: 10px;
@@ -71,8 +75,50 @@
       }
       .sub {
         color: var(--muted);
-        font-size: 12px;
+        font-size: 11.5px;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+      .tabs {
+        display: inline-flex;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        padding: 2px;
+        gap: 2px;
+      }
+      .tab {
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+        padding: 5px 12px;
+        border-radius: 7px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .tab.on {
+        background: var(--panel2);
+        color: var(--ink);
+      }
+      .live-count {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 18px;
+        height: 18px;
+        padding: 0 5px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        background: rgba(62, 207, 142, 0.18);
+        color: var(--ok);
+      }
+      .live-count.attn {
+        background: rgba(242, 176, 66, 0.2);
+        color: var(--warn);
       }
       .spacer {
         flex: 1;
@@ -80,7 +126,7 @@
       .search {
         display: flex;
         gap: 6px;
-        width: min(420px, 100%);
+        width: min(380px, 100%);
       }
       .search input {
         flex: 1;
@@ -96,6 +142,7 @@
         flex-wrap: wrap;
         gap: 5px;
         padding: 10px 16px 4px;
+        align-items: center;
       }
       .pill {
         padding: 4px 10px;
@@ -111,6 +158,49 @@
         border-color: var(--accent);
         color: var(--ink);
         font-weight: 600;
+      }
+      .devices-strip {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 8px 16px 2px;
+      }
+      .dev-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 6px 11px;
+        border-radius: 10px;
+        border: 1px solid var(--line);
+        background: var(--panel);
+        font-size: 12px;
+        color: var(--ink2);
+        cursor: pointer;
+      }
+      .dev-chip.on {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: var(--muted);
+      }
+      .dot.live {
+        background: var(--ok);
+      }
+      .dot.pulse {
+        animation: pulse 1.8s infinite ease-in-out;
+      }
+      @keyframes pulse {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.42;
+        }
       }
       .stats {
         display: grid;
@@ -133,6 +223,127 @@
         text-transform: uppercase;
         letter-spacing: 0.06em;
         color: var(--muted);
+      }
+      .now-summary {
+        padding: 6px 16px 2px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .now-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr));
+        gap: 12px;
+        padding: 10px 16px 36px;
+      }
+      .now-card {
+        position: relative;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 13px 15px 13px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        overflow: hidden;
+      }
+      .now-card::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 4px;
+        background: var(--edge, var(--muted));
+      }
+      .now-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        font-size: 12.5px;
+      }
+      .now-state {
+        font-weight: 600;
+        color: var(--edge, var(--ink2));
+      }
+      .now-elapsed {
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .now-title {
+        font-weight: 600;
+        font-size: 15px;
+        line-height: 1.35;
+        word-break: break-word;
+      }
+      .now-focus {
+        font-size: 12px;
+        color: var(--ink2);
+        font-weight: 500;
+      }
+      .now-detail {
+        font-size: 12.5px;
+        color: var(--ink2);
+        white-space: pre-wrap;
+        word-break: break-word;
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .now-detail.mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+      }
+      .now-asked {
+        font-size: 12px;
+        color: var(--muted);
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .cache-box {
+        margin-top: auto;
+        padding-top: 4px;
+      }
+      .cache-bar {
+        height: 4px;
+        border-radius: 999px;
+        background: var(--panel2);
+        overflow: hidden;
+        margin-bottom: 5px;
+      }
+      .cache-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: var(--ok);
+        transition: width 0.4s linear;
+      }
+      .cache-meta {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 11.5px;
+        font-variant-numeric: tabular-nums;
+        color: var(--muted);
+      }
+      .now-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding-top: 2px;
+      }
+      .link-btn {
+        border: 1px solid var(--line);
+        background: var(--panel2);
+        color: var(--ink);
+        border-radius: 7px;
+        padding: 4px 10px;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
       }
       main {
         display: grid;
@@ -259,6 +470,9 @@
         font-size: 12px;
         cursor: pointer;
       }
+      .hidden {
+        display: none !important;
+      }
     </style>
   </head>
   <body>
@@ -267,27 +481,53 @@
         <div class="brand">SessionKit Vault</div>
         <div class="sub" id="vaultMeta">Loading vault…</div>
       </div>
+      <div class="tabs">
+        <button class="tab" id="tabNow" onclick="setTab('now')">
+          <span>Now</span>
+          <span class="live-count hidden" id="nowBadge">0</span>
+        </button>
+        <button class="tab" id="tabVault" onclick="setTab('vault')">Vault</button>
+      </div>
       <div class="spacer"></div>
-      <div class="search">
+      <div class="search" id="searchBox">
         <input id="q" type="search" placeholder="Search prompts, replies, tools, files…" />
       </div>
       <form method="post" action="/logout"><button class="logout" type="submit">Sign out</button></form>
     </header>
 
     <div class="pills" id="filters"></div>
-    <div class="stats" id="stats"></div>
 
-    <main id="mainGrid">
-      <div class="pane" id="listPane"></div>
-      <div class="pane detail" id="detailPane">
-        <div style="color: var(--muted)">
-          Select a session to inspect its summary, chapters, artifacts, and transcript.
+    <section id="nowSection" class="hidden">
+      <div class="devices-strip" id="nowDevices"></div>
+      <div class="now-summary" id="nowSummary"></div>
+      <div class="now-grid" id="nowGrid"></div>
+    </section>
+
+    <section id="vaultSection">
+      <div class="stats" id="stats"></div>
+      <main id="mainGrid">
+        <div class="pane" id="listPane"></div>
+        <div class="pane detail" id="detailPane">
+          <div style="color: var(--muted)">
+            Select a session to inspect its summary, chapters, artifacts, and transcript.
+          </div>
         </div>
-      </div>
-    </main>
+      </main>
+    </section>
 
     <script>
-      const state = { harness: "", origin: "", q: "", origins: [], sessions: [], selected: null };
+      const initialTab = location.hash === "#now" ? "now" : localStorage.getItem("skit_tab") || "now";
+      const state = {
+        tab: initialTab,
+        nowMinutes: Number(localStorage.getItem("skit_now_min") || 60),
+        nowReport: null,
+        harness: "",
+        origin: "",
+        q: "",
+        origins: [],
+        sessions: [],
+        selected: null,
+      };
 
       function esc(s) {
         return String(s ?? "").replace(
@@ -306,11 +546,32 @@
         return v == null ? "—" : "$" + Number(v).toFixed(2);
       }
       function fmtDur(sec) {
-        sec = Math.round(sec || 0);
+        sec = Math.max(0, Math.round(sec || 0));
         if (sec < 60) return sec + "s";
         const m = Math.floor(sec / 60);
         if (m < 60) return m + "m";
         return Math.floor(m / 60) + "h " + (m % 60) + "m";
+      }
+      function fmtElapsed(sec) {
+        sec = Math.max(0, Math.floor(sec || 0));
+        if (sec < 60) return sec + "s";
+        if (sec < 3600) {
+          const m = Math.floor(sec / 60);
+          const s = String(sec % 60).padStart(2, "0");
+          return `${m}m ${s}s`;
+        }
+        if (sec < 86400) {
+          const h = Math.floor(sec / 3600);
+          const m = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+          return `${h}h ${m}m`;
+        }
+        return `${Math.floor(sec / 86400)}d ${Math.floor((sec % 86400) / 3600)}h`;
+      }
+      function fmtTokens(n) {
+        n = Number(n || 0);
+        if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+        if (n >= 1e3) return Math.round(n / 1e3) + "k";
+        return String(n);
       }
 
       async function getJSON(url) {
@@ -320,6 +581,41 @@
           throw new Error("unauthorized");
         }
         return res.json();
+      }
+
+      function syncTabsUI() {
+        document.getElementById("tabNow").classList.toggle("on", state.tab === "now");
+        document.getElementById("tabVault").classList.toggle("on", state.tab === "vault");
+        document.getElementById("nowSection").classList.toggle("hidden", state.tab !== "now");
+        document.getElementById("vaultSection").classList.toggle("hidden", state.tab !== "vault");
+        document.getElementById("searchBox").classList.toggle("hidden", state.tab !== "vault");
+      }
+
+      window.setTab = (t) => {
+        state.tab = t;
+        localStorage.setItem("skit_tab", t);
+        location.hash = t === "now" ? "#now" : "";
+        syncTabsUI();
+        renderFilters();
+        if (t === "now") refreshNow();
+        else refreshVault();
+      };
+
+      window.setNowMinutes = (m) => {
+        state.nowMinutes = m;
+        localStorage.setItem("skit_now_min", String(m));
+        renderFilters();
+        refreshNow();
+      };
+
+      function knownOrigins() {
+        const set = new Set(state.origins || []);
+        if (state.nowReport && Array.isArray(state.nowReport.devices)) {
+          for (const d of state.nowReport.devices) {
+            if (d.device) set.add(d.device);
+          }
+        }
+        return Array.from(set).sort();
       }
 
       function renderFilters() {
@@ -332,11 +628,22 @@
         ]) {
           html += `<button class="pill ${state.harness === val ? "on" : ""}" onclick="setHarness('${val}')">${esc(label)}</button>`;
         }
-        if (state.origins.length > 0) {
-          html += `<span style="width:10px"></span>`;
+        const origins = knownOrigins();
+        if (origins.length > 0) {
+          html += `<span style="width:8px"></span>`;
           html += `<button class="pill ${state.origin === "" ? "on" : ""}" onclick="setOrigin('')">All Machines</button>`;
-          for (const o of state.origins) {
+          for (const o of origins) {
             html += `<button class="pill ${state.origin === o ? "on" : ""}" onclick="setOrigin('${esc(o)}')">${esc(o)}</button>`;
+          }
+        }
+        if (state.tab === "now") {
+          html += `<span style="width:8px"></span>`;
+          for (const [mins, label] of [
+            [60, "Last 1h"],
+            [240, "4h"],
+            [1440, "24h"],
+          ]) {
+            html += `<button class="pill ${state.nowMinutes === mins ? "on" : ""}" onclick="setNowMinutes(${mins})">${esc(label)}</button>`;
           }
         }
         el.innerHTML = html;
@@ -344,14 +651,247 @@
 
       window.setHarness = (h) => {
         state.harness = h;
-        refresh();
+        if (state.tab === "now") refreshNow();
+        else refreshVault();
       };
       window.setOrigin = (o) => {
-        state.origin = o;
-        refresh();
+        state.origin = state.origin === o ? "" : o;
+        if (state.tab === "now") refreshNow();
+        else refreshVault();
       };
 
-      async function refresh() {
+      function nowHeadline(s) {
+        switch (s.state) {
+          case "model":
+            return s.last_tool ? "Thinking it over" : "Thinking";
+          case "tool": {
+            const tools = s.tools || [];
+            if (!tools.length) return "Running a tool";
+            if (tools.length > 1) return `Running ${tools.length} tools`;
+            const base = `Running ${tools[0].name}`;
+            return s.maybe_waiting_for_permission ? base + " (or waiting for permission)" : base;
+          }
+          case "blocked":
+            return s.waiting_for ? "Needs you: " + s.waiting_for : "Needs you inside a turn";
+          case "background":
+            return `Waiting for ${s.subagents_running || 1} subagent${(s.subagents_running || 1) === 1 ? "" : "s"}`;
+          case "you":
+            return "Waiting for you";
+          case "closed":
+            return "Closed";
+          default:
+            return "At work";
+        }
+      }
+
+      function nowEdgeVar(s) {
+        switch (s.state) {
+          case "blocked":
+            return "var(--err)";
+          case "you":
+            return "var(--warn)";
+          case "tool":
+            return s.maybe_waiting_for_permission ? "var(--warn)" : "var(--accent)";
+          case "model":
+          case "background":
+            return "var(--accent)";
+          default:
+            return "var(--muted)";
+        }
+      }
+
+      function nowDetail(s) {
+        if (s.state === "tool" || s.state === "blocked") {
+          const lines = (s.tools || []).map((t) => [t.name, t.summary || ""].filter(Boolean).join("  "));
+          return lines.length ? { text: lines.join("\n"), mono: true } : null;
+        }
+        if (s.state === "model" && s.last_tool) {
+          const lt = s.last_tool;
+          return {
+            text: "after " + [lt.name, lt.summary || ""].filter(Boolean).join("  ") + (lt.failed ? " (failed)" : ""),
+            mono: true,
+          };
+        }
+        if (s.said) {
+          return { text: s.said.replace(/`/g, "").replace(/\*\*/g, ""), mono: false };
+        }
+        return null;
+      }
+
+      function orderedNowSessions(sessions) {
+        return [...(sessions || [])].sort((a, b) => {
+          if (!!a.running !== !!b.running) return a.running ? -1 : 1;
+          const ta = Date.parse(a.last_at || 0);
+          const tb = Date.parse(b.last_at || 0);
+          if (ta !== tb) return tb - ta;
+          return String(a.id).localeCompare(String(b.id));
+        });
+      }
+
+      function updateNowBadge(rep) {
+        const badge = document.getElementById("nowBadge");
+        if (!rep || !Array.isArray(rep.sessions)) {
+          badge.classList.add("hidden");
+          return;
+        }
+        const running = rep.sessions.filter((s) => s.running);
+        if (running.length === 0) {
+          badge.classList.add("hidden");
+          return;
+        }
+        const attn = running.some((s) => s.state === "blocked" || s.state === "you" || s.maybe_waiting_for_permission);
+        badge.textContent = String(running.length);
+        badge.classList.remove("hidden");
+        badge.classList.toggle("attn", attn);
+      }
+
+      function renderNow(nowMs = Date.now()) {
+        const rep = state.nowReport;
+        if (!rep) return;
+
+        const devs = rep.devices || [];
+        document.getElementById("nowDevices").innerHTML = devs.length
+          ? devs
+              .map((d) => {
+                const ageSec = d.updated_at ? Math.max(0, (nowMs - Date.parse(d.updated_at)) / 1000) : 0;
+                const live = !d.stale;
+                const statusWord = d.stale
+                  ? `offline · ${fmtElapsed(ageSec)} ago`
+                  : d.active > 0
+                    ? `${d.active} active`
+                    : "idle";
+                return `<button class="dev-chip ${state.origin === d.device ? "on" : ""}" onclick="setOrigin('${esc(d.device)}')">
+                  <span class="dot ${live ? "live" : ""} ${live && d.active > 0 ? "pulse" : ""}"></span>
+                  <strong>${esc(d.device)}</strong>
+                  <span style="color:var(--muted)">${esc(statusWord)}</span>
+                </button>`;
+              })
+              .join("")
+          : `<div style="color:var(--muted);font-size:12.5px">Waiting for your Macs to report live status…</div>`;
+
+        const sessions = orderedNowSessions(rep.sessions);
+        const spanText =
+          rep.window_minutes === 60
+            ? "the last hour"
+            : rep.window_minutes === 1440
+              ? "the last 24 hours"
+              : `the last ${Math.round(rep.window_minutes / 60)} hours`;
+
+        if (sessions.length === 0) {
+          document.getElementById("nowSummary").textContent =
+            `No sessions did anything in ${spanText}.` +
+            (rep.running_outside_window > 0 ? ` ${rep.running_outside_window} open and quiet for longer.` : "");
+          document.getElementById("nowGrid").innerHTML = "";
+          return;
+        }
+
+        const working = sessions.filter((s) => ["model", "tool", "background"].includes(s.state)).length;
+        const waitingYou = sessions.filter((s) => s.state === "you" || s.state === "blocked").length;
+        const closed = sessions.filter((s) => s.state === "closed").length;
+        const parts = [];
+        if (waitingYou) parts.push(`${waitingYou} waiting on you`);
+        if (working) parts.push(`${working} working`);
+        if (closed) parts.push(`${closed} closed`);
+        document.getElementById("nowSummary").textContent =
+          `${sessions.length} session${sessions.length === 1 ? "" : "s"} in ${spanText}: ${parts.join(", ")}.`;
+
+        document.getElementById("nowGrid").innerHTML = sessions
+          .map((s) => {
+            const sinceSec = s.since ? Math.max(0, (nowMs - Date.parse(s.since)) / 1000) : 0;
+            const detail = nowDetail(s);
+            const activeWork = ["model", "tool", "background"].includes(s.state);
+            let cacheHTML = "";
+            if (s.cache) {
+              const c = s.cache;
+              const hitPct = Math.round((c.hit_ratio || 0) * 100);
+              const ctx = fmtTokens(c.context_tokens) + " context";
+              let fillPct = 0;
+              let fillColor = "var(--ok)";
+              let leftLabel = "Cache lifetime unknown";
+              if (c.expires_at && c.ttl_seconds > 0) {
+                const leftSec = (Date.parse(c.expires_at) - nowMs) / 1000;
+                if (leftSec > 0) {
+                  fillPct = Math.min(100, Math.max(2, (leftSec / c.ttl_seconds) * 100));
+                  if (!c.implicit && leftSec <= 300) fillColor = "var(--warn)";
+                  leftLabel = c.implicit
+                    ? `Implicit cache · ~${fmtElapsed(leftSec)}`
+                    : `Warm for ${fmtElapsed(leftSec)}`;
+                } else {
+                  fillPct = 0;
+                  fillColor = "var(--muted)";
+                  leftLabel = c.implicit
+                    ? `Implicit cache · idle ${fmtElapsed(-leftSec)}`
+                    : `Expired ${fmtElapsed(-leftSec)} ago`;
+                }
+              } else if (c.implicit) {
+                fillPct = 50;
+                leftLabel = "Implicit cache · ~1h window";
+              }
+              cacheHTML = `
+                <div class="cache-box">
+                  <div class="cache-bar"><div class="cache-fill" style="width:${fillPct.toFixed(1)}%;background:${fillColor}"></div></div>
+                  <div class="cache-meta">
+                    <span style="color:${fillColor === "var(--warn)" ? "var(--warn)" : "var(--ink2)"}">${esc(leftLabel)}</span>
+                    <span>${hitPct}% cached · ${esc(ctx)}</span>
+                  </div>
+                </div>`;
+            }
+
+            return `
+              <div class="now-card" style="--edge:${nowEdgeVar(s)}">
+                <div class="now-head">
+                  <span class="dot ${s.running ? "live" : ""} ${activeWork ? "pulse" : ""}" style="background:${nowEdgeVar(s)}"></span>
+                  <span class="now-state">${esc(nowHeadline(s))}</span>
+                  <span class="now-elapsed">${esc(fmtElapsed(sinceSec))}${s.state === "closed" ? " ago" : ""}</span>
+                  <span class="spacer"></span>
+                  ${s.origin_host ? `<span class="badge origin">${esc(s.origin_host)}</span>` : ""}
+                  <span class="badge ${esc(s.harness)}">${s.harness === "antigravity" ? "✦ Antigravity" : "Claude"}</span>
+                </div>
+                <div class="now-title">${esc(s.title || s.name || s.id.slice(0, 8))}</div>
+                ${activeWork && s.focus ? `<div class="now-focus">⌖ ${esc(s.focus)}</div>` : ""}
+                ${detail ? `<div class="now-detail ${detail.mono ? "mono" : ""}">${esc(detail.text)}</div>` : ""}
+                ${s.last_prompt ? `<div class="now-asked">You asked: ${esc(s.last_prompt)}</div>` : ""}
+                ${cacheHTML}
+                <div class="now-foot">
+                  <span class="meta">${esc(shortProject(s.project, s.cwd))}${s.model ? " · " + esc(s.model) : ""}</span>
+                  ${s.vaulted ? `<button class="link-btn" onclick="jumpToVaultSession('${esc(s.id)}')">Transcript →</button>` : ""}
+                </div>
+              </div>`;
+          })
+          .join("");
+      }
+
+      window.jumpToVaultSession = (id) => {
+        state.tab = "vault";
+        localStorage.setItem("skit_tab", "vault");
+        location.hash = "";
+        syncTabsUI();
+        renderFilters();
+        refreshVault().then(() => openSession(id));
+      };
+
+      async function refreshNow() {
+        const params = new URLSearchParams({ minutes: String(state.nowMinutes) });
+        if (state.harness) params.set("harness", state.harness);
+        if (state.origin) params.set("origin", state.origin);
+        const rep = await getJSON("/vault/v0/now?" + params.toString());
+        state.nowReport = rep;
+        if (rep.device) {
+          document.getElementById("vaultMeta").textContent = `${rep.device}`;
+        }
+        // Refresh global badge from unfiltered active count if unfiltered, else current report.
+        if (!state.harness && !state.origin) {
+          updateNowBadge(rep);
+        } else {
+          getJSON("/vault/v0/now?minutes=60")
+            .then(updateNowBadge)
+            .catch(() => {});
+        }
+        renderFilters();
+        renderNow(Date.now());
+      }
+
+      async function refreshVault() {
         const params = new URLSearchParams();
         if (state.harness) params.set("harness", state.harness);
         if (state.origin) params.set("origin", state.origin);
@@ -504,10 +1044,28 @@
       document.getElementById("q").addEventListener("input", (e) => {
         state.q = e.target.value;
         clearTimeout(timer);
-        timer = setTimeout(refresh, 200);
+        timer = setTimeout(refreshVault, 200);
       });
 
-      refresh();
+      // Live polling while visible: 4s network refresh for Now, 1s local clock tick for smooth countdowns.
+      setInterval(() => {
+        if (document.visibilityState !== "visible") return;
+        if (state.tab === "now") refreshNow().catch(() => {});
+        else
+          getJSON("/vault/v0/now?minutes=60")
+            .then(updateNowBadge)
+            .catch(() => {});
+      }, 4000);
+
+      setInterval(() => {
+        if (document.visibilityState === "visible" && state.tab === "now" && state.nowReport) {
+          renderNow(Date.now());
+        }
+      }, 1000);
+
+      syncTabsUI();
+      refreshVault().catch(() => {});
+      refreshNow().catch(() => {});
     </script>
   </body>
 </html>
