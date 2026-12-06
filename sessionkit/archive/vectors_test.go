@@ -3,11 +3,14 @@ package archive
 import (
 	"context"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/catalog"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/embed"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/embed/embedtest"
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/search"
 )
 
 // fakeEmbedder is the real embed.Embedder talking to a stand-in for
@@ -174,5 +177,86 @@ func TestEmbedStoppedEarlyKeepsWhatLanded(t *testing.T) {
 	res, err = a.Embed(context.Background(), e, nil)
 	if err != nil || res.Vectors == 0 || res.Vectors != res.Texts {
 		t.Fatalf("resumed run = %+v %v", res, err)
+	}
+}
+
+// TestReingestKeepsSessionInMeaningSearch covers issue #10: when a live session
+// grows and Ingest replaces its segments, unchanged prose reconnects to its
+// existing vectors immediately (and bumps the vector generation for in-memory
+// caches) without waiting for the next Embed pass.
+func TestReingestKeepsSessionInMeaningSearch(t *testing.T) {
+	claude, l := seedProse(t)
+	a, err := OpenAt(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if _, err := a.Ingest(l, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	e, fake := fakeEmbedder(t, "fake v1")
+	ctx := context.Background()
+	first, err := a.Embed(ctx, e, nil)
+	if err != nil || first.Vectors == 0 {
+		t.Fatalf("first embed = %+v %v", first, err)
+	}
+
+	vecs := &search.Vectors{}
+	hitsBefore, err := search.Meaning(ctx, a.Store, e, "exponential backoff retry jitter", search.Options{NoGate: true, Vectors: vecs})
+	if err != nil || len(hitsBefore) == 0 {
+		t.Fatalf("meaning before growth = %v %v", hitsBefore, err)
+	}
+	genBefore, _ := a.Store.VectorGeneration()
+
+	// Append a new user prompt to the live transcript and re-ingest WITHOUT
+	// calling Embed again.
+	f, err := os.OpenFile(l.File.Path, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"type":"user","uuid":"u99","parentUuid":"a5","turnOrigin":"human","sessionId":"` + proseID + `","timestamp":"2026-11-09T12:00:00.000Z","message":{"role":"user","content":[{"type":"text","text":"Let us also document the migration rollback checklist before shipping tomorrow."}]}}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	rep, err := catalog.InspectDir(claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grown, err := rep.Find(proseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	askedBeforeReingest := fake.Texts.Load()
+	ing, err := a.Ingest(grown, Options{})
+	if err != nil || ing.Action != "updated" {
+		t.Fatalf("re-ingest = %+v %v", ing, err)
+	}
+	if fake.Texts.Load() != askedBeforeReingest {
+		t.Fatalf("Ingest must not call the embedder (%d → %d)", askedBeforeReingest, fake.Texts.Load())
+	}
+	genAfter, _ := a.Store.VectorGeneration()
+	if genAfter <= genBefore {
+		t.Fatalf("vector generation should advance after re-chunking (%d → %d)", genBefore, genAfter)
+	}
+	counts, err := a.Store.VectorCounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts.Vectors != first.Vectors || counts.Texts != first.Texts+1 {
+		t.Fatalf("after re-ingest want %d vectors of %d texts, got %+v", first.Vectors, first.Texts+1, counts)
+	}
+
+	// Unchanged turns remain searchable in meaning mode immediately, and the
+	// in-memory Vectors cache reloads the new segment IDs instead of going empty.
+	hitsAfter, err := search.Meaning(ctx, a.Store, e, "exponential backoff retry jitter", search.Options{NoGate: true, Vectors: vecs})
+	if err != nil || len(hitsAfter) == 0 || hitsAfter[0].Session != proseID {
+		t.Fatalf("meaning immediately after re-ingest = %v %v", hitsAfter, err)
+	}
+
+	// Next Embed pass embeds only the single new prompt, cutting 0 segments.
+	next, err := a.Embed(ctx, e, nil)
+	if err != nil || next.Cut != 0 || next.Embedded != 1 || next.Vectors != next.Texts {
+		t.Fatalf("follow-up embed = %+v %v", next, err)
 	}
 }

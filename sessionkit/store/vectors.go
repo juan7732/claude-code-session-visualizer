@@ -51,15 +51,30 @@ type SegmentText struct {
 // UnchunkedSegments returns up to limit segments of the given kinds whose
 // chunks have not been written yet.
 func (s *Store) UnchunkedSegments(kinds []string, limit int) ([]SegmentText, error) {
+	return s.unchunkedSegments("", kinds, limit)
+}
+
+// UnchunkedSessionSegments returns up to limit unchunked segments of the given
+// kinds belonging to one session.
+func (s *Store) UnchunkedSessionSegments(session string, kinds []string, limit int) ([]SegmentText, error) {
+	return s.unchunkedSegments(session, kinds, limit)
+}
+
+func (s *Store) unchunkedSegments(session string, kinds []string, limit int) ([]SegmentText, error) {
 	if len(kinds) == 0 {
 		return nil, nil
 	}
-	args := make([]any, 0, len(kinds)+1)
+	cond := `chunked = 0 AND kind IN (?` + strings.Repeat(",?", len(kinds)-1) + `)`
+	args := make([]any, 0, len(kinds)+2)
+	if session != "" {
+		cond = `session = ? AND ` + cond
+		args = append(args, session)
+	}
 	for _, k := range kinds {
 		args = append(args, k)
 	}
 	args = append(args, limit)
-	rows, err := s.db.Query(`SELECT id, text FROM segments WHERE chunked = 0 AND kind IN (?`+strings.Repeat(",?", len(kinds)-1)+`) ORDER BY id LIMIT ?`, args...)
+	rows, err := s.db.Query(`SELECT id, text FROM segments WHERE `+cond+` ORDER BY id LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}

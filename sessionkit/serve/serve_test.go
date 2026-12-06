@@ -452,7 +452,7 @@ func TestSearchByMeaning(t *testing.T) {
 // no vector, asks the model for nothing when there is nothing to do, and is
 // what makes hybrid and meaning search work without anyone running skit embed.
 func TestEmbedPassKeepsMeaningSearchCurrent(t *testing.T) {
-	s, _ := newTestServer(t)
+	s, claude := newTestServer(t)
 	h := s.Handler()
 	var logged []string
 	s.Logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
@@ -501,6 +501,23 @@ func TestEmbedPassKeepsMeaningSearchCurrent(t *testing.T) {
 	}
 	if code := get(t, h, "/v0/status", &st); code != 200 || st.VectorsHeld != st.Vectors.Chunks {
 		t.Fatalf("after a query the vectors are held: %d of %d", st.VectorsHeld, st.Vectors.Chunks)
+	}
+
+	// Issue #10: when the live transcript grows and IngestPath replaces its
+	// segments before the next background EmbedPass, unchanged turns stay in
+	// meaning and hybrid search right away and in-memory vectors refresh.
+	src := filepath.Join(claude, "projects", "-Users-xxxx-work", fixtureID+".jsonl")
+	f, err := os.OpenFile(src, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(`{"type":"user","uuid":"u99","parentUuid":"a8","turnOrigin":"human","sessionId":"` + fixtureID + `","timestamp":"2026-11-08T10:05:00.000Z","message":{"role":"user","content":[{"type":"text","text":"Follow-up question about deployment safety checks before the next embed pass."}]}}` + "\n")
+	f.Close()
+	if res, err := s.IngestPath(src); err != nil || res.Action != "updated" {
+		t.Fatalf("IngestPath after growth = %+v %v", res, err)
+	}
+	if code := get(t, h, "/v0/search?mode=meaning&all=1&q=continued+from+a+previous+conversation", &hits); code != 200 || len(hits) == 0 || hits[0]["kind"] != "summary" {
+		t.Fatalf("meaning right after IngestPath = %d %v", code, hits)
 	}
 
 	// A failure is logged once, not at every interval.

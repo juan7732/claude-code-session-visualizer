@@ -13,6 +13,7 @@
 package archive
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -236,6 +237,16 @@ func (a *Archive) Ingest(l catalog.Located, opt Options) (Result, error) {
 	}
 	if err := a.Store.ReplaceSegments(l.File.ID, Segments(s)); err != nil {
 		return res, err
+	}
+	// Once the index holds vectors, cut the replaced segments immediately so
+	// unchanged text reconnects to its existing vectors by hash (and bumps the
+	// vector generation for skit serve) without waiting for the next embed pass.
+	if src, err := a.Store.VectorSource(); err != nil {
+		return res, err
+	} else if src != "" {
+		if _, err := a.ChunkSession(context.Background(), l.File.ID); err != nil {
+			return res, err
+		}
 	}
 	if err := a.Store.ReplaceFiles(l.File.ID, fileRows(rel)); err != nil {
 		return res, err

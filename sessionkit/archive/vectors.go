@@ -48,12 +48,31 @@ const (
 // Chunk cuts every segment that should have vectors and has not been cut yet.
 // It needs no model. It returns how many segments it cut.
 func (a *Archive) Chunk(ctx context.Context) (int, error) {
+	return a.chunk(ctx, "")
+}
+
+// ChunkSession cuts the unchunked vector-eligible segments of one session.
+// It needs no model, so Ingest can reconnect unchanged text to its existing
+// vectors immediately after replacing a session's segments.
+func (a *Archive) ChunkSession(ctx context.Context, session string) (int, error) {
+	return a.chunk(ctx, session)
+}
+
+func (a *Archive) chunk(ctx context.Context, session string) (int, error) {
 	cut := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return cut, err
 		}
-		segs, err := a.Store.UnchunkedSegments(EmbedKinds, chunkBatch)
+		var (
+			segs []store.SegmentText
+			err  error
+		)
+		if session != "" {
+			segs, err = a.Store.UnchunkedSessionSegments(session, EmbedKinds, chunkBatch)
+		} else {
+			segs, err = a.Store.UnchunkedSegments(EmbedKinds, chunkBatch)
+		}
 		if err != nil {
 			return cut, err
 		}
