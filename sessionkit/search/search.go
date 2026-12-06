@@ -324,11 +324,14 @@ func Run(st *store.Store, query string, opt Options) ([]Hit, error) {
 	return hits, nil
 }
 
-// coverage is the share of terms found in text (prefix match on word starts,
-// so "grok" counts for "grokking" as the porter stemmer would). A term of
-// several parts counts when the parts follow one another.
+// coverage is the share of terms found in text: exact word, word-start prefix
+// (so a half-typed prefix still counts), or matching Porter stem (so FTS5 hits
+// like "failing migrations" against "the migration failed" keep their coverage
+// instead of being dropped by the half-of-the-words filter). A term of several
+// parts counts when the parts follow one another.
 func coverage(terms []string, text string) float64 {
 	words := strings.FieldsFunc(strings.ToLower(text), notWordRune)
+	var stems []string
 	found := 0
 	for _, t := range terms {
 		if strings.Contains(t, " ") {
@@ -337,11 +340,30 @@ func coverage(terms []string, text string) float64 {
 			}
 			continue
 		}
+		matched := false
 		for _, w := range words {
 			if w == t || strings.HasPrefix(w, t) {
-				found++
+				matched = true
 				break
 			}
+		}
+		if !matched {
+			ts := porterStem(t)
+			if stems == nil {
+				stems = make([]string, len(words))
+				for i, w := range words {
+					stems[i] = porterStem(w)
+				}
+			}
+			for _, ws := range stems {
+				if ws == ts {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
+			found++
 		}
 	}
 	return float64(found) / float64(len(terms))
@@ -351,7 +373,8 @@ func hasPhrase(words, parts []string) bool {
 	for i := 0; i+len(parts) <= len(words); i++ {
 		match := true
 		for k, p := range parts {
-			if words[i+k] != p {
+			w := words[i+k]
+			if w != p && porterStem(w) != porterStem(p) {
 				match = false
 				break
 			}

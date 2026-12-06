@@ -32,8 +32,9 @@ query ──embed.Query──▶ vector ──cosine against every stored vector
   Each piece has its own vector, a hit is the segment's closest piece, and the snippet is that piece, so a subject in
   the last paragraph of a long answer is found and shown.
 - **A text is embedded once.** A vector is stored under the hash of its text. Re-indexing a session replaces its
-  segments and chunks but finds the vectors again, so a live session that grows only pays for what is new, and text that
-  repeats across sessions is embedded one time.
+  segments, immediately cuts the new prose segments into chunks, and finds the vectors again by hash (bumping the vector
+  generation so `skit serve` refreshes its in-memory vectors at once), so a live session that grows stays searchable by
+  meaning without waiting for the next background embed pass and only pays to embed what is genuinely new.
 - **One model per index.** `vector_source` names the model repository, revision, file, pooling, framing and dimension.
   If the code would embed with anything else, the stored vectors are dropped and made again; vectors from two sources
   are never compared.
@@ -205,6 +206,16 @@ Meaning search has that one in second place.
 A version, a date or a numbered name ("0.5.1", "2026-11-10", "issue-3") is now one term, searched as a phrase. One query
 moved from not found to first; nothing else moved.
 
+**Porter stem coverage** (2026-12-05, issue #9). SQLite's `fts` table uses `porter unicode61`, so `"failing migrations"`
+matched `"the migration failed"` in FTS5, but Go's post-query `coverage` check only tested literal equality and word
+prefixes, scoring both terms zero and dropping the hit under the `< 0.5` multi-word floor. Matching Porter stems in
+`coverage` (while leaving ids and versions with digits exact) keeps inflected FTS5 hits without loosening the noise
+floor. Measured on the 53-query eval against the grown 50-session live archive (which now holds many later sessions on
+overlapping subjects, lowering absolute recall across all modes compared with the 13-session snapshot above): keyword
+overall R@1 0.23 → 0.27, MRR 0.31 → 0.33 (`other-voice` R@1 0.00 → 0.20, MRR 0.14 → 0.30), R@5 and R@10 unchanged at
+0.46, and `"nothing"` queries answered unchanged at 18 of 19 (meaning: R@1 0.42, R@5 0.46, R@10 0.54, MRR 0.45, 1 of 19
+`"nothing"`; hybrid: R@1 0.46, R@5 0.50, R@10 0.58, MRR 0.49).
+
 **The gate.** Without it, the nearest piece to a query the archive has nothing on had cosine 0.649 to 0.724 and z 2.95
 to 3.59; the right first hit for a query it does answer had cosine 0.707 to 0.883 and z 3.68 to 9.38. "Cosine ≥ 0.73 or
 z ≥ 3.6" gives none of the seven an answer and leaves R@1 and R@5 where they were. R@10 loses one query whose right turn
@@ -293,8 +304,6 @@ What the eval shows that is still open:
 
 ## What is not built
 
-- **Meaning outside the Search page.** The Finder offers Keyword, Hybrid and Meaning; find in a session (⌘F), the
-  Summary's search box and ⌘K are keyword only.
 - **Vectors for tool calls.** Tool calls and results have none. First step: embed tool output that reads as prose. Then,
   issue #4: a small local model writes what a call did, and that summary is embedded with the call.
 - **A near miss gets related hits**, and keyword and hybrid answer questions about absent subjects from tool output.
