@@ -1,5 +1,5 @@
 {
-  "sessions": 4,
+  "sessions": 5,
   "kinds": [
     {
       "kind": "skill",
@@ -86,6 +86,7 @@
   ],
   "looked_in": [
     "/fixture/home/.claude",
+    "/fixture/home/.gemini/config",
     "/fixture/home/proj"
   ]
 }

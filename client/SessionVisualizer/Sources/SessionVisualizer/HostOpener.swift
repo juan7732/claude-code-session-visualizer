@@ -9,7 +9,8 @@ import SkitKit
 enum HostOpener {
     /// Known applications when the engine saw no bundle in the process tree.
     private static let bundles = ["Visual Studio Code": "com.microsoft.VSCode", "Visual Studio Code - Insiders": "com.microsoft.VSCodeInsiders",
-                                  "Cursor": "com.todesktop.230313mzl4w4u92", "Windsurf": "com.exafunction.windsurf", "VSCodium": "com.vscodium"]
+                                  "Cursor": "com.todesktop.230313mzl4w4u92", "Windsurf": "com.exafunction.windsurf", "VSCodium": "com.vscodium",
+                                  "Antigravity": "com.google.antigravity"]
 
     static func application(_ host: NowReport.Host) -> URL? {
         if let path = host.appPath, FileManager.default.fileExists(atPath: path) { return URL(fileURLWithPath: path) }

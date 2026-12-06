@@ -30,6 +30,8 @@ type tail struct {
 	lastPrompt string
 	cwd        string
 	model      string
+	focus      string
+	implicit   bool
 	// lastAt is the time of the last record of the conversation.
 	lastAt time.Time
 	// pending are tool calls with no result yet, oldest first; lastTool is the
@@ -101,6 +103,9 @@ func lastRecords(path string, size, budget int64) (recs []*transcript.Record, wh
 
 // summarise reads records in file order into what they say about now.
 func summarise(recs []*transcript.Record) *tail {
+	if isAntigravityTail(recs) {
+		return summariseAntigravity(recs)
+	}
 	t := &tail{}
 	// sent is when the last copy of a request was written, answered when the
 	// last answer with usage was.
@@ -228,4 +233,104 @@ func head(text string, max int) string {
 		cut--
 	}
 	return text[:cut] + "…"
+}
+
+func isAntigravityTail(recs []*transcript.Record) bool {
+	for _, r := range recs {
+		if r.Malformed != nil || len(r.Raw) == 0 {
+			continue
+		}
+		switch r.Type {
+		case transcript.AGTypeUserInput, transcript.AGTypePlannerResponse, transcript.AGTypeGeneric, transcript.AGTypeSystemMessage, transcript.AGTypeCheckpoint:
+			return true
+		}
+		return bytes.Contains(r.Raw, []byte(`"step_index"`))
+	}
+	return false
+}
+
+// summariseAntigravity extracts the live tail state of an Antigravity
+// transcript_full.jsonl slice, including Gemini's implicit ~1h cache window
+// and the latest update_focus status phrase of an active turn.
+func summariseAntigravity(recs []*transcript.Record) *tail {
+	s := transcript.BuildAntigravity(recs)
+	t := &tail{
+		lastAt:   s.LastAt,
+		implicit: true,
+		ttl:      3600,
+	}
+	if len(s.Prompts) > 0 {
+		lastP := s.Prompts[len(s.Prompts)-1]
+		t.lastPrompt = lastP.Text
+		if t.title == "" {
+			t.title = head(lastP.Text, 120)
+		}
+	}
+	if len(s.Actions) > 0 {
+		lastA := s.Actions[len(s.Actions)-1]
+		u := lastA.Usage
+		t.usage = &u
+		t.model = lastA.Model
+		t.requestAt = lastA.At
+		t.complete = true
+		if lastA.StopReason == "end_turn" {
+			t.ended = true
+			t.endedAt = lastA.At
+			if txt := strings.TrimSpace(lastA.Text()); txt != "" {
+				t.said = head(txt, 280)
+			}
+		}
+	}
+	// If a CHECKPOINT landed after the last action, its request also refreshed the implicit cache.
+	if len(s.Compactions) > 0 {
+		lastC := s.Compactions[len(s.Compactions)-1]
+		if lastC.Usage != nil && lastC.At.After(t.requestAt) {
+			u := *lastC.Usage
+			t.usage = &u
+			t.requestAt = lastC.At
+			t.complete = true
+			if lastC.Model != "" {
+				t.model = lastC.Model
+			}
+		}
+	}
+
+	activeTurn := -1
+	if len(s.Turns) > 0 {
+		activeTurn = s.Turns[len(s.Turns)-1].Index
+	}
+	for _, tc := range s.ToolCalls {
+		if tc.Turn == activeTurn && tc.Name == "update_focus" {
+			if f := transcript.ToolSummary(tc.Name, tc.Input); f != "" {
+				t.focus = head(f, 200)
+			}
+		}
+		if tc.Paired {
+			ended := tc.EndedAt
+			done := Tool{
+				ID:      tc.ID,
+				Name:    tc.Name,
+				Summary: head(transcript.ToolSummary(tc.Name, tc.Input), 160),
+				Since:   tc.At,
+				EndedAt: &ended,
+				Failed:  tc.IsError,
+				done:    true,
+			}
+			t.lastTool = &done
+		}
+	}
+	if len(s.Actions) > 0 {
+		lastA := s.Actions[len(s.Actions)-1]
+		for _, tc := range lastA.ToolCalls {
+			if !tc.Paired {
+				t.pending = append(t.pending, Tool{
+					ID:      tc.ID,
+					Name:    tc.Name,
+					Summary: head(transcript.ToolSummary(tc.Name, tc.Input), 160),
+					Since:   tc.At,
+				})
+			}
+		}
+	}
+	return t
 }

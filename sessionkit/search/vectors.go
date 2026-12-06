@@ -31,7 +31,7 @@ type pieceRow struct {
 }
 
 type segmentInfo struct {
-	session, project, kind string
+	session, harness, project, kind string
 }
 
 func (p *pieces) vec(i int) []byte { return p.data[i*p.width : (i+1)*p.width] }
@@ -50,7 +50,7 @@ func loadPieces(ctx context.Context, st *store.Store) (*pieces, error) {
 			return fmt.Errorf("a stored vector is %d bytes, expected %d: run `skit embed`", len(c.Vec), p.width)
 		}
 		if c.Segment != last {
-			p.segs = append(p.segs, segmentInfo{session: c.Session, project: c.Project, kind: c.Kind})
+			p.segs = append(p.segs, segmentInfo{session: c.Session, harness: c.Harness, project: c.Project, kind: c.Kind})
 			last = c.Segment
 		}
 		p.rows = append(p.rows, pieceRow{segment: c.Segment, start: int32(c.Start), len: int32(c.Len), info: int32(len(p.segs) - 1)})
@@ -131,6 +131,9 @@ func (v *Vectors) Held() int {
 // keeps is the narrowing options applied to one segment in memory. It must
 // agree with filter, which says the same thing in SQL for keyword search.
 func (opt Options) keeps(s segmentInfo) bool {
+	if opt.Harness != "" && s.harness != opt.Harness {
+		return false
+	}
 	if opt.Session != "" && s.session != opt.Session {
 		return false
 	}

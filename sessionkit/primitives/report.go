@@ -217,6 +217,18 @@ func (b *builder) find(u store.SessionUse) []*Item {
 	}
 	switch u.Kind {
 	case transcript.KindSkill:
+		if u.Path != "" {
+			for _, cand := range b.items {
+				if cand.Kind != transcript.KindSkill || !cand.Installed {
+					continue
+				}
+				for _, d := range cand.Definitions {
+					if filepath.Dir(d.Path) == u.Path || d.Path == u.Path {
+						return []*Item{cand}
+					}
+				}
+			}
+		}
 		if it := b.items[transcript.KindCommand+"\x00"+u.Name]; it != nil && it.Installed {
 			return []*Item{it}
 		}

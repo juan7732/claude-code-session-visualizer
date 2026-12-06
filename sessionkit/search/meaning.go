@@ -207,9 +207,9 @@ func Meaning(ctx context.Context, st *store.Store, e QueryEmbedder, query string
 		var h Hit
 		var at sql.NullString
 		var text []byte
-		err := st.DB().QueryRowContext(ctx, `SELECT g.session, s.project, s.title, g.agent, g.turn, g.action, g.kind, g.tool, g.at,
+		err := st.DB().QueryRowContext(ctx, `SELECT g.session, s.harness, s.project, s.title, g.agent, g.turn, g.action, g.kind, g.tool, g.at,
 			substr(CAST(g.text AS BLOB), ?, ?) FROM segments g JOIN sessions s ON s.id = g.session WHERE g.id = ?`, p.start+1, p.len, p.segment).
-			Scan(&h.Session, &h.Project, &h.Title, &h.Agent, &h.Turn, &h.Action, &h.Kind, &h.Tool, &at, &text)
+			Scan(&h.Session, &h.Harness, &h.Project, &h.Title, &h.Agent, &h.Turn, &h.Action, &h.Kind, &h.Tool, &at, &text)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue // the session was re-indexed between the two reads
 		}

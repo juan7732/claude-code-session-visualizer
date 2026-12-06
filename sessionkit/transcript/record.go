@@ -12,6 +12,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/pricing"
 )
 
 // Record is one JSONL line. Fields shared by most record types are decoded;
@@ -174,11 +176,107 @@ type PermissionDecision struct {
 
 // CompactMetadata describes a compaction boundary.
 type CompactMetadata struct {
-	Trigger                 string `json:"trigger"`
-	PreTokens               int    `json:"preTokens"`
-	PostTokens              int    `json:"postTokens"`
-	CumulativeDroppedTokens int    `json:"cumulativeDroppedTokens"`
-	DurationMs              int    `json:"durationMs"`
+	Trigger                 string             `json:"trigger"`
+	PreTokens               int                `json:"pre_tokens"`
+	PostTokens              int                `json:"post_tokens"`
+	CumulativeDroppedTokens int                `json:"cumulative_dropped_tokens"`
+	DurationMs              int                `json:"duration_ms,omitempty"`
+	PreservedSegment        *PreservedSegment  `json:"preserved_segment,omitempty"`
+	PreservedMessages       *PreservedMessages `json:"preserved_messages,omitempty"`
+}
+
+// PreservedSegment names the message span kept verbatim across a compaction.
+type PreservedSegment struct {
+	HeadUUID   string `json:"head_uuid,omitempty"`
+	AnchorUUID string `json:"anchor_uuid,omitempty"`
+	TailUUID   string `json:"tail_uuid,omitempty"`
+}
+
+func (p *PreservedSegment) UnmarshalJSON(data []byte) error {
+	type plain PreservedSegment
+	var aux struct {
+		plain
+		CamelHead   string `json:"headUuid"`
+		CamelAnchor string `json:"anchorUuid"`
+		CamelTail   string `json:"tailUuid"`
+	}
+	if err := lenient(json.Unmarshal(data, &aux)); err != nil {
+		return err
+	}
+	*p = PreservedSegment(aux.plain)
+	if p.HeadUUID == "" {
+		p.HeadUUID = aux.CamelHead
+	}
+	if p.AnchorUUID == "" {
+		p.AnchorUUID = aux.CamelAnchor
+	}
+	if p.TailUUID == "" {
+		p.TailUUID = aux.CamelTail
+	}
+	return nil
+}
+
+// PreservedMessages lists the message UUIDs kept verbatim across a compaction.
+type PreservedMessages struct {
+	AnchorUUID string   `json:"anchor_uuid,omitempty"`
+	UUIDs      []string `json:"uuids,omitempty"`
+	AllUUIDs   []string `json:"all_uuids,omitempty"`
+}
+
+func (p *PreservedMessages) UnmarshalJSON(data []byte) error {
+	type plain PreservedMessages
+	var aux struct {
+		plain
+		CamelAnchor   string   `json:"anchorUuid"`
+		CamelAllUUIDs []string `json:"allUuids"`
+	}
+	if err := lenient(json.Unmarshal(data, &aux)); err != nil {
+		return err
+	}
+	*p = PreservedMessages(aux.plain)
+	if p.AnchorUUID == "" {
+		p.AnchorUUID = aux.CamelAnchor
+	}
+	if len(p.AllUUIDs) == 0 {
+		p.AllUUIDs = aux.CamelAllUUIDs
+	}
+	return nil
+}
+
+func (m *CompactMetadata) UnmarshalJSON(data []byte) error {
+	type plain CompactMetadata
+	var aux struct {
+		plain
+		CamelPreTokens               int                `json:"preTokens"`
+		CamelPostTokens              int                `json:"postTokens"`
+		CamelCumulativeDroppedTokens int                `json:"cumulativeDroppedTokens"`
+		CamelDurationMs              int                `json:"durationMs"`
+		CamelPreservedSegment        *PreservedSegment  `json:"preservedSegment"`
+		CamelPreservedMessages       *PreservedMessages `json:"preservedMessages"`
+	}
+	if err := lenient(json.Unmarshal(data, &aux)); err != nil {
+		return err
+	}
+	*m = CompactMetadata(aux.plain)
+	if m.PreTokens == 0 {
+		m.PreTokens = aux.CamelPreTokens
+	}
+	if m.PostTokens == 0 {
+		m.PostTokens = aux.CamelPostTokens
+	}
+	if m.CumulativeDroppedTokens == 0 {
+		m.CumulativeDroppedTokens = aux.CamelCumulativeDroppedTokens
+	}
+	if m.DurationMs == 0 {
+		m.DurationMs = aux.CamelDurationMs
+	}
+	if m.PreservedSegment == nil {
+		m.PreservedSegment = aux.CamelPreservedSegment
+	}
+	if m.PreservedMessages == nil {
+		m.PreservedMessages = aux.CamelPreservedMessages
+	}
+	return nil
 }
 
 // AttachmentInfo is the kind of context Claude Code injected.
@@ -389,33 +487,157 @@ func (u Usage) ContextTokens() int {
 	return u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens
 }
 
+// PricingTokens converts Usage into pricing.Tokens for cost calculation.
+func (u Usage) PricingTokens() pricing.Tokens {
+	return pricing.Tokens{
+		Input:         u.InputTokens,
+		Output:        u.OutputTokens,
+		CacheCreation: u.CacheCreationInputTokens,
+		CacheWrite5m:  u.Ephemeral5mInputTokens,
+		CacheWrite1h:  u.Ephemeral1hInputTokens,
+		CacheRead:     u.CacheReadInputTokens,
+	}
+}
+
 // CostState is Claude Code's own running total for the session.
 type CostState struct {
-	TotalCostUSD                   float64               `json:"totalCostUSD"`
-	TotalDurationMs                int64                 `json:"totalDuration"`
-	TotalAPIDurationMs             int64                 `json:"totalAPIDuration"`
-	TotalAPIDurationWithoutRetries int64                 `json:"totalAPIDurationWithoutRetries"`
-	TotalToolDurationMs            int64                 `json:"totalToolDuration"`
-	TotalLinesAdded                int                   `json:"totalLinesAdded"`
-	TotalLinesRemoved              int                   `json:"totalLinesRemoved"`
-	HasUnknownModelCost            bool                  `json:"hasUnknownModelCost"`
-	ModelUsage                     map[string]ModelUsage `json:"modelUsage"`
+	TotalCostUSD                   float64               `json:"total_cost_usd"`
+	TotalDurationMs                int64                 `json:"total_duration"`
+	TotalAPIDurationMs             int64                 `json:"total_api_duration"`
+	TotalAPIDurationWithoutRetries int64                 `json:"total_api_duration_without_retries"`
+	TotalToolDurationMs            int64                 `json:"total_tool_duration"`
+	TotalLinesAdded                int                   `json:"total_lines_added"`
+	TotalLinesRemoved              int                   `json:"total_lines_removed"`
+	HasUnknownModelCost            bool                  `json:"has_unknown_model_cost"`
+	ModelUsage                     map[string]ModelUsage `json:"model_usage"`
+}
+
+func (c *CostState) UnmarshalJSON(data []byte) error {
+	type plain CostState
+	var aux struct {
+		plain
+		CamelTotalCostUSD                   float64               `json:"totalCostUSD"`
+		CamelTotalDurationMs                int64                 `json:"totalDuration"`
+		CamelTotalAPIDurationMs             int64                 `json:"totalAPIDuration"`
+		CamelTotalAPIDurationWithoutRetries int64                 `json:"totalAPIDurationWithoutRetries"`
+		CamelTotalToolDurationMs            int64                 `json:"totalToolDuration"`
+		CamelTotalLinesAdded                int                   `json:"totalLinesAdded"`
+		CamelTotalLinesRemoved              int                   `json:"totalLinesRemoved"`
+		CamelHasUnknownModelCost            bool                  `json:"hasUnknownModelCost"`
+		CamelModelUsage                     map[string]ModelUsage `json:"modelUsage"`
+	}
+	if err := lenient(json.Unmarshal(data, &aux)); err != nil {
+		return err
+	}
+	*c = CostState(aux.plain)
+	if c.TotalCostUSD == 0 {
+		c.TotalCostUSD = aux.CamelTotalCostUSD
+	}
+	if c.TotalDurationMs == 0 {
+		c.TotalDurationMs = aux.CamelTotalDurationMs
+	}
+	if c.TotalAPIDurationMs == 0 {
+		c.TotalAPIDurationMs = aux.CamelTotalAPIDurationMs
+	}
+	if c.TotalAPIDurationWithoutRetries == 0 {
+		c.TotalAPIDurationWithoutRetries = aux.CamelTotalAPIDurationWithoutRetries
+	}
+	if c.TotalToolDurationMs == 0 {
+		c.TotalToolDurationMs = aux.CamelTotalToolDurationMs
+	}
+	if c.TotalLinesAdded == 0 {
+		c.TotalLinesAdded = aux.CamelTotalLinesAdded
+	}
+	if c.TotalLinesRemoved == 0 {
+		c.TotalLinesRemoved = aux.CamelTotalLinesRemoved
+	}
+	if !c.HasUnknownModelCost {
+		c.HasUnknownModelCost = aux.CamelHasUnknownModelCost
+	}
+	if c.ModelUsage == nil {
+		c.ModelUsage = aux.CamelModelUsage
+	}
+	return nil
 }
 
 // ModelUsage is Claude Code's per-model total inside CostState.
 type ModelUsage struct {
-	InputTokens              int     `json:"inputTokens"`
-	OutputTokens             int     `json:"outputTokens"`
-	ThinkingTokens           int     `json:"thinkingTokens"`
-	CacheReadInputTokens     int     `json:"cacheReadInputTokens"`
-	CacheCreationInputTokens int     `json:"cacheCreationInputTokens"`
-	WebSearchRequests        int     `json:"webSearchRequests"`
-	CostUSD                  float64 `json:"costUSD"`
+	InputTokens              int     `json:"input_tokens"`
+	OutputTokens             int     `json:"output_tokens"`
+	ThinkingTokens           int     `json:"thinking_tokens"`
+	CacheReadInputTokens     int     `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int     `json:"cache_creation_input_tokens"`
+	WebSearchRequests        int     `json:"web_search_requests"`
+	CostUSD                  float64 `json:"cost_usd"`
+}
+
+func (m *ModelUsage) UnmarshalJSON(data []byte) error {
+	type plain ModelUsage
+	var aux struct {
+		plain
+		CamelInputTokens              int     `json:"inputTokens"`
+		CamelOutputTokens             int     `json:"outputTokens"`
+		CamelThinkingTokens           int     `json:"thinkingTokens"`
+		CamelCacheReadInputTokens     int     `json:"cacheReadInputTokens"`
+		CamelCacheCreationInputTokens int     `json:"cacheCreationInputTokens"`
+		CamelWebSearchRequests        int     `json:"webSearchRequests"`
+		CamelCostUSD                  float64 `json:"costUSD"`
+	}
+	if err := lenient(json.Unmarshal(data, &aux)); err != nil {
+		return err
+	}
+	*m = ModelUsage(aux.plain)
+	if m.InputTokens == 0 {
+		m.InputTokens = aux.CamelInputTokens
+	}
+	if m.OutputTokens == 0 {
+		m.OutputTokens = aux.CamelOutputTokens
+	}
+	if m.ThinkingTokens == 0 {
+		m.ThinkingTokens = aux.CamelThinkingTokens
+	}
+	if m.CacheReadInputTokens == 0 {
+		m.CacheReadInputTokens = aux.CamelCacheReadInputTokens
+	}
+	if m.CacheCreationInputTokens == 0 {
+		m.CacheCreationInputTokens = aux.CamelCacheCreationInputTokens
+	}
+	if m.WebSearchRequests == 0 {
+		m.WebSearchRequests = aux.CamelWebSearchRequests
+	}
+	if m.CostUSD == 0 {
+		m.CostUSD = aux.CamelCostUSD
+	}
+	return nil
 }
 
 // PRLink is a pull request Claude Code associated with the session.
 type PRLink struct {
-	Number     int    `json:"prNumber"`
-	URL        string `json:"prUrl"`
-	Repository string `json:"prRepository"`
+	Number     int    `json:"pr_number"`
+	URL        string `json:"pr_url"`
+	Repository string `json:"pr_repository"`
+}
+
+func (p *PRLink) UnmarshalJSON(data []byte) error {
+	type plain PRLink
+	var aux struct {
+		plain
+		CamelNumber     int    `json:"prNumber"`
+		CamelURL        string `json:"prUrl"`
+		CamelRepository string `json:"prRepository"`
+	}
+	if err := lenient(json.Unmarshal(data, &aux)); err != nil {
+		return err
+	}
+	*p = PRLink(aux.plain)
+	if p.Number == 0 {
+		p.Number = aux.CamelNumber
+	}
+	if p.URL == "" {
+		p.URL = aux.CamelURL
+	}
+	if p.Repository == "" {
+		p.Repository = aux.CamelRepository
+	}
+	return nil
 }

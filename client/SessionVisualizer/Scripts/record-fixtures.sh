@@ -71,12 +71,82 @@ cat > "$home/.claude/projects/-Users-me-work/$prim_id.jsonl" <<JSONL
 {"type":"user","uuid":"u2","parentUuid":"a3","timestamp":"2026-11-10T08:00:00Z","message":{"role":"user","content":"<command-name>/compact</command-name>\n<command-message>compact</command-message>"}}
 {"type":"ai-title","aiTitle":"Deploy to staging","sessionId":"$prim_id"}
 JSONL
+
+# A synthetic Antigravity conversation (all 5 record types, parallel tool calls, spilled step output,
+# CHECKPOINT compaction with usage, update_focus, child subagent, annotations.pbtxt, and summaries DB)
+# sharing the same /Users/me/work workspace as Claude Code.
+ag_id=eeeeeeee-0000-0000-0000-000000000005
+ag_sub_id=ffffffff-0000-0000-0000-000000000006
+ag_proj_id=11111111-2222-3333-4444-555555555555
+ag_dir="$home/.gemini/antigravity"
+mkdir -p "$ag_dir/brain/$ag_id/.system_generated/logs" \
+  "$ag_dir/brain/$ag_id/.system_generated/steps/4" \
+  "$ag_dir/brain/$ag_sub_id/.system_generated/logs" \
+  "$ag_dir/annotations" \
+  "$home/.gemini/config/projects" \
+  "$work/Antigravity.app"
+printf '%s\n' '{"id":"11111111-2222-3333-4444-555555555555","name":"work","projectResources":{"resources":[{"folderUri":"file:///Users/me/work"}]}}' \
+  > "$home/.gemini/config/projects/$ag_proj_id.json"
+printf 'title: "Unified Antigravity fixture"\n' > "$ag_dir/annotations/$ag_id.pbtxt"
+printf '# Unified Plan\n' > "$ag_dir/brain/$ag_id/plan.md"
+printf 'spilled full output line 1\nspilled full output line 2\n' > "$ag_dir/brain/$ag_id/.system_generated/steps/4/output.txt"
+cat > "$ag_dir/brain/$ag_id/.system_generated/logs/transcript_full.jsonl" <<JSONL
+{"step_index":1,"type":"USER_INPUT","created_at":"2026-11-10T11:50:00Z","content":"<ADDITIONAL_METADATA>\nOS: mac\n</ADDITIONAL_METADATA>\n<USER_REQUEST>\nBuild unified archive support and verify tests.\n</USER_REQUEST>","media":[{"mime_type":"image/png"}]}
+{"step_index":2,"type":"PLANNER_RESPONSE","created_at":"2026-11-10T11:50:02Z","model":"gemini-4-carbon-medium","thinking":"Let us run tests and spawn explorer.","content":"Starting unified verification.","tool_calls":[{"name":"run_command","args":{"CommandLine":"go test ./...","WaitMsBeforeAsync":5000}},{"name":"invoke_subagent","args":{"TypeName":"explorer","Role":"Inspect schema"}}],"input_tokens":2000,"cache_read_tokens":18000,"output_tokens":300,"thinking_tokens":80,"stop_reason":"STOP_REASON_TOOL_CALLS"}
+{"step_index":3,"type":"GENERIC","created_at":"2026-11-10T11:50:05Z","content":"Created At: 2026-11-10T11:50:02Z\nCompleted At: 2026-11-10T11:50:05Z\nThe tool's output was truncated due to being too long. You can find the full output in a file at file://$ag_dir/brain/$ag_id/.system_generated/steps/4/output.txt."}
+{"step_index":4,"type":"GENERIC","created_at":"2026-11-10T11:50:12Z","content":"Created At: 2026-11-10T11:50:02Z\nCompleted At: 2026-11-10T11:50:12Z\nSpawned subagent conversation://$ag_sub_id — schema verified."}
+{"step_index":5,"type":"PLANNER_RESPONSE","created_at":"2026-11-10T11:50:15Z","model":"gemini-4-carbon-medium","content":"Initial verification complete.","input_tokens":500,"cache_read_tokens":19000,"output_tokens":80,"stop_reason":"STOP_REASON_STOP_PATTERN"}
+{"step_index":6,"type":"CHECKPOINT","created_at":"2026-11-10T11:51:00Z","model":"gemini-4-carbon-medium","content":"## Summary\nVerified tests and subagent schema.","input_tokens":1200,"cache_read_tokens":8000,"output_tokens":250,"stop_reason":"STOP_REASON_STOP_PATTERN"}
+{"step_index":7,"type":"SYSTEM_MESSAGE","created_at":"2026-11-10T11:52:00Z","content":"Background check finished."}
+{"step_index":8,"type":"PLANNER_RESPONSE","created_at":"2026-11-10T11:52:04Z","model":"gemini-4-carbon-medium","thinking":"Write plan artifact.","content":"Writing plan artifact.","tool_calls":[{"name":"update_focus","args":{"focus":"Verifying unified session archive"}},{"name":"write_file","args":{"Path":"$ag_dir/brain/$ag_id/plan.md","Content":"# Unified Plan\n"}}],"input_tokens":1000,"cache_read_tokens":4000,"output_tokens":150,"stop_reason":"STOP_REASON_TOOL_CALLS"}
+{"step_index":9,"type":"GENERIC","created_at":"2026-11-10T11:52:04.5Z","content":"Created At: 2026-11-10T11:52:04Z\nCompleted At: 2026-11-10T11:52:04.5Z\nOK"}
+{"step_index":10,"type":"GENERIC","created_at":"2026-11-10T11:52:05Z","content":"Created At: 2026-11-10T11:52:04Z\nCompleted At: 2026-11-10T11:52:05Z\nWrote plan.md"}
+JSONL
+cat > "$ag_dir/brain/$ag_sub_id/.system_generated/logs/transcript_full.jsonl" <<'JSONL'
+{"step_index":1,"type":"USER_INPUT","created_at":"2026-11-10T11:50:03Z","content":"<USER_REQUEST>\nInspect schema.\n</USER_REQUEST>"}
+{"step_index":2,"type":"PLANNER_RESPONSE","created_at":"2026-11-10T11:50:06Z","model":"gemini-4-neon-high","content":"Reading schema file.","tool_calls":[{"name":"read_file","args":{"Path":"/Users/me/work/schema.sql"}}],"input_tokens":500,"cache_read_tokens":1500,"output_tokens":90,"stop_reason":"STOP_REASON_TOOL_CALLS"}
+{"step_index":3,"type":"GENERIC","created_at":"2026-11-10T11:50:07Z","content":"Created At: 2026-11-10T11:50:06Z\nCompleted At: 2026-11-10T11:50:07Z\nCREATE TABLE items(id INT);"}
+{"step_index":4,"type":"PLANNER_RESPONSE","created_at":"2026-11-10T11:50:11Z","model":"gemini-4-neon-high","content":"Schema verified.","input_tokens":600,"cache_read_tokens":1800,"output_tokens":60,"stop_reason":"STOP_REASON_STOP_PATTERN"}
+JSONL
+python3 - "$ag_dir/conversation_summaries.db" "$ag_id" "$ag_sub_id" "$ag_proj_id" <<'PY'
+import sqlite3, sys
+db, ag_id, sub_id, proj_id = sys.argv[1:5]
+con = sqlite3.connect(db)
+con.execute("""
+CREATE TABLE conversation_summaries (
+    conversation_id TEXT PRIMARY KEY,
+    title TEXT,
+    step_count INTEGER,
+    created_at TEXT,
+    updated_at TEXT,
+    status TEXT,
+    not_fully_idle INTEGER,
+    workspace_uris TEXT,
+    project_id TEXT,
+    agent_name TEXT,
+    parent_conversation_id TEXT,
+    nesting_depth INTEGER,
+    battle_id TEXT,
+    winning_conversation_id TEXT
+)
+""")
+con.execute("INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    (ag_id, "Auto summary overridden by pbtxt", 9, "2026-11-10T11:50:00Z", "2026-11-10T11:52:05Z",
+     "CASCADE_RUN_STATUS_RUNNING", 1, '["file:///Users/me/work"]', proj_id, "", "", 0, "", ""))
+con.execute("INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    (sub_id, "Explorer subagent", 4, "2026-11-10T11:50:03Z", "2026-11-10T11:50:11Z",
+     "CASCADE_RUN_STATUS_IDLE", 0, '["file:///Users/me/work"]', proj_id, "explorer", ag_id, 1, "", ""))
+con.commit()
+con.close()
+PY
+
 (cd "$repo" && CGO_ENABLED=0 go build -ldflags "-X main.version=fixture" -o "$work/skit" ./cmd/skit)
 
 export HOME="$work/home"
 # Times in the Markdown export are local: record them the same everywhere.
 export TZ=UTC
-unset SKIT_HOME CLAUDE_CONFIG_DIR
+export ANTIGRAVITY_APP_PATH="$work/Antigravity.app"
+unset SKIT_HOME CLAUDE_CONFIG_DIR ANTIGRAVITY_APP_DATA_DIR GEMINI_CONFIG_DIR
 sock="$work/s.sock"
 # The server asks ps and lsof where a running session's process lives. It finds stand-ins first,
 # so a recording says the same wherever it is made (they are written further down).
@@ -140,9 +210,16 @@ cat > "$work/bin/lsof" <<SH
 case "\$*" in *"-p 900"*) printf 'p900\\nn127.0.0.1:4455\\n' ;; *) exit 1 ;; esac
 SH
 chmod +x "$work/bin/ps" "$work/bin/lsof"
+mkdir -p "$ag_dir/daemon"
+printf '{"pid":%s,"httpPort":55123,"lsVersion":"1.22.4","csrfToken":"never-recorded"}\n' "$pid" > "$ag_dir/daemon/hub_55123.json"
 get "/v0/now?minutes=600" now.json
-rm -rf "$home/.claude/sessions" "$home/.claude/ide"
+rm -rf "$home/.claude/sessions" "$home/.claude/ide" "$ag_dir/daemon"
 get "/v0/primitives?kind=skill&name=deploy" primitive.json
+get "/v0/sessions/$ag_id" document-antigravity.json
+get "/v0/sessions/$ag_id/actions/0" action-antigravity.json
+get "/v0/sessions/$ag_id/relations" relations-antigravity.json
+send POST /v0/archive "{\"ids\":[\"$ag_id\"]}" archive-antigravity.json
+get "/v0/search?q=unified&harness=antigravity&limit=50" search-antigravity.json
 curl -sS --unix-socket "$sock" "http://skit/v0/sessions/nope/stats" -o "$out/error.json"
 "$work/skit" service status --json > "$out/service-status.json"
 
@@ -151,7 +228,11 @@ python3 - "$out" "$work" <<'PY'
 import json, sys, pathlib
 out = pathlib.Path(sys.argv[1])
 for p in list(out.glob("*.json")) + list(out.glob("*.md")):
-    p.write_text(p.read_text().replace("/private" + sys.argv[2], "/fixture").replace(sys.argv[2], "/fixture"))
+    txt = p.read_text()
+    txt = txt.replace("/private" + sys.argv[2] + "/Antigravity.app", "/Applications/Antigravity.app")
+    txt = txt.replace(sys.argv[2] + "/Antigravity.app", "/Applications/Antigravity.app")
+    txt = txt.replace("/private" + sys.argv[2], "/fixture").replace(sys.argv[2], "/fixture")
+    p.write_text(txt)
 for name in ("annotation.json", "annotations.json"):
     p = out / name
     doc = json.loads(p.read_text())
@@ -177,7 +258,7 @@ for s in doc["sessions"]:
 doc["sessions"].sort(key=lambda s: (s["last_at"], s["id"]), reverse=True)
 p.write_text(json.dumps(doc, indent=2) + "\n")
 p = out / "status.json"
-doc = json.loads(p.read_text()); doc["uptime"] = "0s"; doc["live"] = [{"pid": 4242, "sessionId": "aaaaaaaa-0000-0000-0000-000000000001", "cwd": "/Users/me/work", "name": "work-1", "status": "busy", "version": "2.1.319"}]
+doc = json.loads(p.read_text()); doc["uptime"] = "0s"; doc["live"] = [{"pid": 4242, "session_id": "aaaaaaaa-0000-0000-0000-000000000001", "cwd": "/Users/me/work", "name": "work-1", "status": "busy", "version": "2.1.319"}]
 p.write_text(json.dumps(doc, indent=2) + "\n")
 PY
 echo "recorded $(ls "$out" | wc -l | tr -d ' ') responses into $out"

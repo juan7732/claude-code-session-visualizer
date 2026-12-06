@@ -797,3 +797,81 @@ func TestImagesIncludeTheSubagents(t *testing.T) {
 		t.Fatal("there is no third image")
 	}
 }
+
+// Issue #11: when a transcript file's records carry an earlier/mismatched
+// sessionId, Load keeps the file's canonical ID authoritative.
+func TestLoadUsesCanonicalFileIDOverRecordSessionID(t *testing.T) {
+	dir := t.TempDir()
+	fileID := "11111111-2222-3333-4444-555555555555"
+	wrongID := "99999999-8888-7777-6666-555555555555"
+	path := filepath.Join(dir, fileID+".jsonl")
+	body := `{"type":"user","uuid":"u1","sessionId":"` + wrongID + `","turnOrigin":"human","timestamp":"2026-11-08T01:00:00Z","message":{"role":"user","content":"forked"}}` + "\n" +
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","requestId":"r1","sessionId":"` + wrongID + `","timestamp":"2026-11-08T01:00:01Z","message":{"model":"claude-fable-5-1","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":10,"output_tokens":5}}}` + "\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.ID != fileID {
+		t.Fatalf("Load ID = %q, want canonical file ID %q", s.ID, fileID)
+	}
+	if s.Harness != HarnessClaude {
+		t.Fatalf("Harness = %q, want %q", s.Harness, HarnessClaude)
+	}
+	if len(s.Records) == 0 || s.Records[0].SessionID != wrongID {
+		t.Fatalf("raw record sessionId should stay intact internally, got %+v", s.Records)
+	}
+}
+
+// Issue #12: Claude camelCase fields in .jsonl and .meta.json decode cleanly and
+// marshal out in skit's snake_case JSON shapes.
+func TestSessionJSONEmitsSnakeCaseForClaudeRecords(t *testing.T) {
+	s, err := Load(filepath.Join("..", "..", "internal", "testdata", "sessions", "synthetic-basics", "aaaaaaaa-0000-0000-0000-000000000001.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(b)
+	for _, want := range []string{
+		`"harness":"claude"`,
+		`"agent_type":"general-purpose"`,
+		`"tool_use_id":"toolu_03"`,
+		`"spawn_depth":`,
+		`"pre_tokens":6400`,
+		`"post_tokens":900`,
+		`"cumulative_dropped_tokens":5500`,
+		`"preserved_segment":`,
+		`"preserved_messages":`,
+		`"total_cost_usd":0.42`,
+		`"model_usage":`,
+		`"total_duration":63500`,
+		`"total_api_duration":9000`,
+		`"total_lines_added":3`,
+		`"total_lines_removed":1`,
+		`"has_unknown_model_cost":false`,
+		`"pr_number":1`,
+		`"pr_url":"https://github.com/x/y/pull/1"`,
+		`"pr_repository":"x/y"`,
+		`"cost_usd":`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("marshaled session missing %s", want)
+		}
+	}
+	for _, leaked := range []string{
+		`"agentType"`, `"toolUseId"`, `"spawnDepth"`,
+		`"preTokens"`, `"postTokens"`, `"cumulativeDroppedTokens"`, `"preservedSegment"`, `"preservedMessages"`,
+		`"totalCostUSD"`, `"modelUsage"`, `"totalDuration"`, `"totalAPIDuration"`, `"totalToolDuration"`,
+		`"totalLinesAdded"`, `"totalLinesRemoved"`, `"hasUnknownModelCost"`,
+		`"prNumber"`, `"prUrl"`, `"prRepository"`,
+	} {
+		if strings.Contains(out, leaked) {
+			t.Errorf("marshaled session leaked camelCase %s", leaked)
+		}
+	}
+}

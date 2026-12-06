@@ -186,7 +186,11 @@ func (s *Session) ContextOf(n int, full bool) (ContextBreakdown, error) {
 		}
 	}
 	if req == nil {
-		cb.Reason = "no api-request record for this action (archived with --strip-requests, or an older Claude Code)"
+		if s.Harness == HarnessAntigravity {
+			cb.Reason = "Antigravity transcripts do not record raw API request payloads"
+		} else {
+			cb.Reason = "no api-request record for this action (archived with --strip-requests, or an older Claude Code)"
+		}
 		cb.EstimatedTokens = EstimateTokens(chars)
 		return cb, nil
 	}

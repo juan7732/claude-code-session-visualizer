@@ -26,6 +26,7 @@ import (
 
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/catalog"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/home"
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/pricing"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/stats"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/store"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/transcript"
@@ -33,8 +34,9 @@ import (
 
 // Archive is an open skit home.
 type Archive struct {
-	Home  string
-	Store *store.Store
+	Home    string
+	Store   *store.Store
+	Pricing *pricing.Table
 
 	cache *cache // parsed sessions, when EnableCache was called
 }
@@ -54,14 +56,39 @@ func OpenAt(dir string) (*Archive, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Archive{Home: dir, Store: st}, nil
+	pt, err := pricing.LoadOrCreate(home.PricingPath(dir))
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	if err := st.UsePricingDigest(pt.Digest()); err != nil {
+		st.Close()
+		return nil, err
+	}
+	return &Archive{Home: dir, Store: st, Pricing: pt}, nil
+}
+
+func (a *Archive) pricing() *pricing.Table {
+	if a != nil && a.Pricing != nil {
+		return a.Pricing
+	}
+	return pricing.Starter()
 }
 
 // Close releases the index.
 func (a *Archive) Close() error { return a.Store.Close() }
 
-// Path is where a session's raw copy lives.
+// Path is where a Claude Code session's raw copy lives.
 func (a *Archive) Path(project, id string) string {
+	return a.PathFor(transcript.HarnessClaude, project, id)
+}
+
+// PathFor is where a session's raw copy lives for the given harness.
+// Antigravity sessions live under <home>/archive/antigravity/<project>/<id>.jsonl.zst.
+func (a *Archive) PathFor(harness, project, id string) string {
+	if harness == transcript.HarnessAntigravity {
+		return filepath.Join(home.ArchiveDir(a.Home), transcript.HarnessAntigravity, project, id+".jsonl.zst")
+	}
 	return filepath.Join(home.ArchiveDir(a.Home), project, id+".jsonl.zst")
 }
 
@@ -102,11 +129,12 @@ func (a *Archive) Summary(l catalog.Located) (sum stats.Summary, fresh bool, err
 			return sum, true, nil
 		}
 	}
-	s, err := transcript.Load(l.File.Path)
+	s, err := catalog.LoadSession(l)
 	if err != nil {
 		return sum, false, err
 	}
-	sum = stats.Compute(s, l.Project.Slug, stats.Options{})
+	s.ApplyPricing(a.pricing())
+	sum = stats.Compute(s, l.Project.Slug, stats.Options{Pricing: a.pricing()})
 	r := rowFor(l, s, sum)
 	// DECISION: an archived row from an earlier schema keeps its number. This
 	// writes the summary only; the segments, files and uses the index holds for
@@ -119,16 +147,24 @@ func (a *Archive) Summary(l catalog.Located) (sum stats.Summary, fresh bool, err
 	return sum, false, a.Store.UpsertSummary(r)
 }
 
+func sourceSubFingerprint(l catalog.Located) string {
+	fp := store.Fingerprint(l.File.Subagents, l.File.SubagentBytes)
+	if l.File.MetaHash != "" {
+		fp += ":" + l.File.MetaHash
+	}
+	return fp
+}
+
 func (a *Archive) sourceMatches(row *store.SessionRow, l catalog.Located) bool {
 	return row.SourceSize == l.File.Bytes && row.SourceMtime == l.File.ModTime.UnixNano() &&
-		row.SourceSub == store.Fingerprint(l.File.Subagents, l.File.SubagentBytes)
+		row.SourceSub == sourceSubFingerprint(l)
 }
 
 func rowFor(l catalog.Located, s *transcript.Session, sum stats.Summary) store.SessionRow {
 	b, _ := json.Marshal(sum)
 	return store.SessionRow{
-		ID: l.File.ID, Project: l.Project.Slug, SourcePath: l.File.Path, SourceSize: l.File.Bytes, SourceMtime: l.File.ModTime.UnixNano(),
-		SourceSub: store.Fingerprint(l.File.Subagents, l.File.SubagentBytes), Records: s.Totals.Records, FirstAt: s.FirstAt, LastAt: s.LastAt,
+		ID: l.File.ID, Harness: sum.Harness, Project: l.Project.Slug, SourcePath: l.File.Path, SourceSize: l.File.Bytes, SourceMtime: l.File.ModTime.UnixNano(),
+		SourceSub: sourceSubFingerprint(l), Records: s.Totals.Records, FirstAt: s.FirstAt, LastAt: s.LastAt,
 		Title: sum.Title, OwnerAccount: s.OwnerAccount, OwnerOrg: s.OwnerOrg, Summary: b,
 	}
 }
@@ -137,7 +173,7 @@ func rowFor(l catalog.Located, s *transcript.Session, sum stats.Summary) store.S
 // file only grew), companion files, segments for search, and the summary. It
 // never makes the archive hold less than it did: see copy.go and ADR 0008.
 func (a *Archive) Ingest(l catalog.Located, opt Options) (Result, error) {
-	res := Result{ID: l.File.ID, Project: l.Project.Slug, Path: a.Path(l.Project.Slug, l.File.ID)}
+	res := Result{ID: l.File.ID, Project: l.Project.Slug, Path: a.PathFor(l.File.Harness, l.Project.Slug, l.File.ID)}
 	if err := os.MkdirAll(a.Home, 0o700); err != nil {
 		return res, err
 	}
@@ -174,7 +210,7 @@ func (a *Archive) Ingest(l catalog.Located, opt Options) (Result, error) {
 	go loaded.warm()
 	s := loaded.Session
 	rel := loaded.Relations()
-	sum := stats.Compute(s, l.Project.Slug, stats.Options{Relations: rel})
+	sum := stats.Compute(s, l.Project.Slug, stats.Options{Relations: rel, Pricing: a.pricing()})
 
 	st, kept, err := a.copyMain(l, row, res.Path, keep)
 	if kept != "" {
@@ -184,7 +220,12 @@ func (a *Archive) Ingest(l catalog.Located, opt Options) (Result, error) {
 		return res, err
 	}
 	allowSmaller := row != nil && row.Archived() && row.KeepsRequests && !keep
-	keptSub, err := a.copyCompanion(filepath.Join(filepath.Dir(l.File.Path), l.File.ID), filepath.Join(filepath.Dir(res.Path), l.File.ID), keep, allowSmaller)
+	var keptSub []string
+	if s.Harness == transcript.HarnessAntigravity {
+		keptSub, err = a.copyAntigravityCompanion(l, s, filepath.Join(filepath.Dir(res.Path), l.File.ID), keep, allowSmaller)
+	} else {
+		keptSub, err = a.copyCompanion(filepath.Join(filepath.Dir(l.File.Path), l.File.ID), filepath.Join(filepath.Dir(res.Path), l.File.ID), keep, allowSmaller)
+	}
 	res.Kept = append(res.Kept, keptSub...)
 	if err != nil {
 		return res, err
@@ -224,13 +265,22 @@ func (a *Archive) Load(id string) (*transcript.Session, *store.SessionRow, error
 	if row == nil || !row.Archived() {
 		return nil, row, fmt.Errorf("session %s is not archived", id)
 	}
-	s, err := parseZst(row.ArchivePath)
+	s, err := parseZstWithHarness(row.ArchivePath, row.Harness)
 	if err != nil {
 		return nil, row, err
 	}
 	s.ID = id
+	if row.Harness != "" {
+		s.Harness = row.Harness
+	} else if s.Harness == "" {
+		s.Harness = transcript.HarnessClaude
+	}
 	s.Path = row.ArchivePath
-	subdir := filepath.Join(filepath.Dir(row.ArchivePath), id, "subagents")
+	companionDir := filepath.Join(filepath.Dir(row.ArchivePath), id)
+	if s.Harness == transcript.HarnessAntigravity {
+		restoreAntigravityMeta(s, companionDir)
+	}
+	subdir := filepath.Join(companionDir, "subagents")
 	entries, err := os.ReadDir(subdir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, row, err
@@ -240,12 +290,14 @@ func (a *Archive) Load(id string) (*transcript.Session, *store.SessionRow, error
 			continue
 		}
 		p := filepath.Join(subdir, e.Name())
-		sub, err := parseZst(p)
+		sub, err := parseZstWithHarness(p, s.Harness)
 		if err != nil {
 			return nil, row, fmt.Errorf("%s: %w", p, err)
 		}
 		sub.Path = p
-		sa := &transcript.Subagent{Path: p, Session: sub, AgentID: strings.TrimSuffix(strings.TrimPrefix(e.Name(), "agent-"), ".jsonl.zst")}
+		agentID := strings.TrimSuffix(strings.TrimPrefix(e.Name(), "agent-"), ".jsonl.zst")
+		sub.ID = agentID
+		sa := &transcript.Subagent{Path: p, Session: sub, AgentID: agentID}
 		if len(sub.Records) > 0 && sub.Records[0].AgentID != "" {
 			sa.AgentID = sub.Records[0].AgentID
 		}
@@ -254,14 +306,22 @@ func (a *Archive) Load(id string) (*transcript.Session, *store.SessionRow, error
 			if json.Unmarshal(b, &m) == nil {
 				sa.Meta = &m
 				sa.ToolUseID = m.ToolUseID
+				if s.Harness == transcript.HarnessAntigravity && sub.Title == "" && m.Description != "" {
+					sub.Title = m.Description
+				}
 			}
+		}
+		if s.Harness == transcript.HarnessAntigravity && len(s.Cwds) > 0 && len(sub.Cwds) == 0 {
+			sub.Cwd = s.Cwd
+			sub.Cwds = append([]string(nil), s.Cwds...)
 		}
 		s.AttachSubagent(sa)
 	}
+	s.ApplyPricing(a.pricing())
 	return s, row, nil
 }
 
-func parseZst(path string) (*transcript.Session, error) {
+func parseZstWithHarness(path, harness string) (*transcript.Session, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -272,6 +332,9 @@ func parseZst(path string) (*transcript.Session, error) {
 		return nil, err
 	}
 	defer dec.Close()
+	if harness == transcript.HarnessAntigravity {
+		return transcript.ParseAntigravity(dec)
+	}
 	return transcript.Parse(dec)
 }
 

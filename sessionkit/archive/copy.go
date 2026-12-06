@@ -31,6 +31,7 @@ import (
 
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/catalog"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/store"
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/transcript"
 )
 
 // tailWindow is how many source bytes before the append offset are hashed to
@@ -42,7 +43,11 @@ const previousMark = ".prev-"
 
 // sourceFingerprint is the state of a located transcript, as the index records it.
 func sourceFingerprint(l catalog.Located) string {
-	return store.SourceFingerprint(l.File.Bytes, l.File.ModTime.UnixNano(), l.File.Subagents, l.File.SubagentBytes)
+	fp := store.SourceFingerprint(l.File.Bytes, l.File.ModTime.UnixNano(), l.File.Subagents, l.File.SubagentBytes)
+	if l.File.MetaHash != "" {
+		fp += ":" + l.File.MetaHash
+	}
+	return fp
 }
 
 // lock takes the archive's cross-process lock: two skit processes (a manual
@@ -427,11 +432,165 @@ func copyFile(src, dst string) error {
 	if old, err := os.ReadFile(dst); err == nil && bytes.Equal(old, b) {
 		return nil
 	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
 	tmp := dst + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, dst)
+}
+
+type antigravityArchiveMeta struct {
+	Title                 string   `json:"title,omitempty"`
+	Cwd                   string   `json:"cwd,omitempty"`
+	Cwds                  []string `json:"cwds,omitempty"`
+	Versions              []string `json:"versions,omitempty"`
+	ProjectID             string   `json:"project_id,omitempty"`
+	ProjectName           string   `json:"project_name,omitempty"`
+	BattleID              string   `json:"battle_id,omitempty"`
+	WinningConversationID string   `json:"winning_conversation_id,omitempty"`
+}
+
+func restoreAntigravityMeta(s *transcript.Session, companionDir string) {
+	b, err := os.ReadFile(filepath.Join(companionDir, "antigravity.meta.json"))
+	if err != nil {
+		return
+	}
+	var m antigravityArchiveMeta
+	if json.Unmarshal(b, &m) != nil {
+		return
+	}
+	if m.Title != "" && s.Title == "" {
+		s.Title = m.Title
+	}
+	if len(m.Cwds) > 0 && len(s.Cwds) == 0 {
+		s.Cwds = m.Cwds
+		s.Cwd = m.Cwds[0]
+	} else if m.Cwd != "" && s.Cwd == "" {
+		s.Cwd = m.Cwd
+		s.Cwds = []string{m.Cwd}
+	}
+	if len(m.Versions) > 0 && len(s.Versions) == 0 {
+		s.Versions = m.Versions
+	}
+}
+
+func copyPreservingLarger(src, dst string) (kept string, err error) {
+	b, err := os.ReadFile(src)
+	if err != nil {
+		return "", err
+	}
+	if old, err := os.ReadFile(dst); err == nil {
+		if bytes.Equal(old, b) {
+			return "", nil
+		}
+		if len(old) > len(b) {
+			kept = previousName(dst)
+			if err := os.Rename(dst, kept); err != nil {
+				return "", err
+			}
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return kept, err
+	}
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return kept, err
+	}
+	return kept, os.Rename(tmp, dst)
+}
+
+// copyAntigravityCompanion mirrors Antigravity's spilled step outputs,
+// background task logs, out-of-band conversation metadata, and child subagent
+// transcripts into <companionDst>/ with ADR 0008 .prev-<time> safety.
+func (a *Archive) copyAntigravityCompanion(l catalog.Located, s *transcript.Session, dst string, keepRequests, allowSmaller bool) (kept []string, err error) {
+	if err := os.MkdirAll(dst, 0o700); err != nil {
+		return nil, err
+	}
+	meta := antigravityArchiveMeta{
+		Title:                 s.Title,
+		Cwd:                   s.Cwd,
+		Cwds:                  s.Cwds,
+		Versions:              s.Versions,
+		ProjectID:             l.File.ProjectID,
+		ProjectName:           l.File.ProjectName,
+		BattleID:              l.File.BattleID,
+		WinningConversationID: l.File.WinningConversationID,
+	}
+	if mb, mErr := json.Marshal(meta); mErr == nil {
+		tmp := filepath.Join(dst, "antigravity.meta.json.tmp")
+		if os.WriteFile(tmp, mb, 0o600) == nil {
+			_ = os.Rename(tmp, filepath.Join(dst, "antigravity.meta.json"))
+		}
+	}
+
+	// Locate <brain>/<id>/.system_generated from <brain>/<id>/.system_generated/logs/transcript*.jsonl.
+	logsDir := filepath.Dir(l.File.Path)
+	sysDir := filepath.Dir(logsDir)
+	if filepath.Base(logsDir) == "logs" && filepath.Base(sysDir) == ".system_generated" {
+		// 1. Spilled tool outputs: steps/<idx>/output.txt
+		stepsOuts, _ := filepath.Glob(filepath.Join(sysDir, "steps", "*", "output.txt"))
+		for _, p := range stepsOuts {
+			if st, serr := os.Lstat(p); serr != nil || !st.Mode().IsRegular() {
+				continue
+			}
+			stepIdx := filepath.Base(filepath.Dir(p))
+			k, cerr := copyPreservingLarger(p, filepath.Join(dst, "steps", stepIdx, "output.txt"))
+			if k != "" {
+				kept = append(kept, k)
+			}
+			if cerr != nil {
+				return kept, cerr
+			}
+		}
+		// 2. Background task logs: tasks/task-*.log
+		taskLogs, _ := filepath.Glob(filepath.Join(sysDir, "tasks", "task-*.log"))
+		for _, p := range taskLogs {
+			if st, serr := os.Lstat(p); serr != nil || !st.Mode().IsRegular() {
+				continue
+			}
+			k, cerr := copyPreservingLarger(p, filepath.Join(dst, "tasks", filepath.Base(p)))
+			if k != "" {
+				kept = append(kept, k)
+			}
+			if cerr != nil {
+				return kept, cerr
+			}
+		}
+	}
+
+	// 3. Child subagent conversations: subagents/agent-<child-id>.jsonl.zst + .meta.json
+	metaByAgent := map[string]*transcript.SubagentMeta{}
+	for _, sa := range s.Subagents {
+		if sa.Meta != nil {
+			metaByAgent[sa.AgentID] = sa.Meta
+		}
+	}
+	for _, sub := range l.File.SubagentFiles {
+		target := filepath.Join(dst, "subagents", "agent-"+sub.ID+".jsonl.zst")
+		_, written, tmp, cerr := compressTo(sub.Path, target, keepRequests)
+		if cerr != nil {
+			return kept, cerr
+		}
+		k, cerr := placeCopy(tmp, target, written, allowSmaller, false)
+		if k != "" {
+			kept = append(kept, k)
+		}
+		if cerr != nil {
+			return kept, cerr
+		}
+		if m := metaByAgent[sub.ID]; m != nil {
+			if mb, mErr := json.Marshal(m); mErr == nil {
+				metaDst := filepath.Join(dst, "subagents", "agent-"+sub.ID+".meta.json")
+				_ = os.WriteFile(metaDst+".tmp", mb, 0o600)
+				_ = os.Rename(metaDst+".tmp", metaDst)
+			}
+		}
+	}
+	return kept, nil
 }
 
 // Check is the state of one archived copy, from Verify.

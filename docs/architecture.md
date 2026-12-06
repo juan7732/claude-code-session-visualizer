@@ -7,25 +7,31 @@ day one, over an engine library, with more faces added as they earn their place.
 cmd/skit          binary entry: version wiring, exit code
 internal/cli      Cobra commands. Parse flags → call sessionkit → print. --json on every read command.
 sessionkit/       the engine (import path …/sessionkit/<pkg>). No printing, no flags, no env reads.
-  catalog         find Claude Code's data: dir, projects, session files, subagents, live sessions, retention
+  antigravity     discover Antigravity data ($ANTIGRAVITY_APP_DATA_DIR or ~/.gemini/antigravity, $GEMINI_CONFIG_DIR or
+                  ~/.gemini/config): brain/<id>/.system_generated/logs/transcript_full.jsonl, read-only SQLite
+                  conversation_summaries.db, annotations/<id>.pbtxt, config/projects/*.json, daemon/hub_*.json
+  catalog         find Claude Code and Antigravity data: unified workspace slugs, session files, subagents, live
+                  sessions, retention
   home            skit's own directory: $SKIT_HOME, else ~/.sessionkit
-  transcript      JSONL → records → uuid tree → turns and their actions (one per request), tool call pairs,
-                  compactions, subagents, relations; prompts and actions on rewound branches flagged
+  pricing         local model rate table (~/.sessionkit/pricing.json) for API-equivalent USD cost and prompt-cache
+                  savings across Claude and Gemini models (decisions/0003-pricing-table.md)
+  transcript      Claude Code + Antigravity JSONL → records → turns and their actions (one per request), tool call
+                  pairs, compactions (including Antigravity CHECKPOINT usage), subagents, relations, primitives
   stats           per-session summary: usage once per request with subagents rolled in, models, tools, compactions,
-                  context-window curve, rewound turns and actions, Claude Code's cost figure (a pricing table is
-                  decided but not built: decisions/0003, issue #1)
+                  context-window curve, rewound turns and actions, API-equivalent USD cost + Claude Code's cost figure
   store           the index: ~/.sessionkit/skit.sqlite (pure-Go SQLite). sessions (summary JSON + source fingerprint +
                   archive state), segments (one per content block), fts (FTS5, porter), chunks (a segment's prose cut
                   into pieces, each named by a hash of its text) and vectors (one per hash, 768 × float16). Schema
                   versioned. Also the summary cache: list reads a session's summary from here while its source
                   fingerprint matches.
-  archive         the durable copy: ~/.sessionkit/archive/<project>/<id>.jsonl.zst, raw lines appended by byte offset
-                  as a session grows, every record kept (--strip-requests drops api-request*, ADR 0007), subagents and
-                  spilled tool results mirrored. It never ends up holding less than it did: checked appends, atomic
-                  rewrites, a fuller earlier copy kept as <copy>.prev-<time>, `archive --verify` (ADR 0008).
-                  Load() rebuilds a Session from the copy when Claude Code has deleted the source. Resolve() keeps
-                  parsed sessions in a cache for long-lived processes; cached sessions are read-only. Chunk() and
-                  Embed() cut prose segments and give every distinct piece a vector (meaning-search.md).
+  archive         the durable copy: ~/.sessionkit/archive/<project>/<id>.jsonl.zst (Claude) and
+                  ~/.sessionkit/archive/antigravity/<project>/<id>.jsonl.zst (Antigravity), raw lines appended by byte
+                  offset as a session grows, every record kept (--strip-requests drops api-request*, ADR 0007),
+                  subagents and spilled tool results mirrored. It never ends up holding less than it did: checked
+                  appends, atomic rewrites, a fuller earlier copy kept as <copy>.prev-<time>, `archive --verify`
+                  (ADR 0008). Load() rebuilds a Session from the copy when the source is gone. Resolve() keeps parsed
+                  sessions in a cache for long-lived processes; cached sessions are read-only. Chunk() and Embed() cut
+                  prose segments and give every distinct piece a vector (meaning-search.md).
   search          by words: FTS5 + bm25 candidates, coverage of the query's words, lookup queries weigh words more.
                   By meaning: cosine of the query's vector against every stored vector, best piece per segment
                   that passes the gate. Hybrid: the meaning hits that pass the gate, then keyword's. Eval: queries
@@ -51,7 +57,8 @@ client/SessionVisualizer   (M7 onwards) the native macOS app, a Swift package: S
 
 ## Boundaries
 
-- **Claude Code's files are read-only input.** skit never writes under `~/.claude` or `$CLAUDE_CONFIG_DIR`.
+- **Harness files are read-only input.** skit never writes under `~/.claude` (`$CLAUDE_CONFIG_DIR`) or `~/.gemini`
+  (`$ANTIGRAVITY_APP_DATA_DIR`, `$GEMINI_CONFIG_DIR`).
 - **The engine is a process.** The Swift client and any future web renderer talk to `skit serve` over a Unix socket. The
   process boundary is the future network boundary; the sync service reuses the same operations.
 - **The archive lives in `~/.sessionkit/`.** Never under `~/Library`.

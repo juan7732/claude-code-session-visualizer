@@ -31,6 +31,12 @@ func TestComputeRollsSubagentsIn(t *testing.T) {
 	if sum.ClaudeCodeCostUSD == nil || *sum.ClaudeCodeCostUSD != 0.42 || sum.Compactions != 1 || len(sum.Context) != 5 {
 		t.Fatalf("cost=%v compactions=%d context=%d", sum.ClaudeCodeCostUSD, sum.Compactions, len(sum.Context))
 	}
+	if sum.CostUSD == nil || *sum.CostUSD <= 0 || sum.CacheSavedUSD == nil || *sum.CacheSavedUSD <= 0 || len(sum.UnknownCostModels) != 0 {
+		t.Fatalf("pricing table cost=%v saved=%v unknown=%v", sum.CostUSD, sum.CacheSavedUSD, sum.UnknownCostModels)
+	}
+	if sum.Harness != "claude" {
+		t.Fatalf("harness = %q, want claude", sum.Harness)
+	}
 	if sum.Context[0].Tokens != 6002 {
 		t.Fatalf("context of first request = %d, want input+cache_creation+cache_read", sum.Context[0].Tokens)
 	}

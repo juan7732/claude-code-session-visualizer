@@ -66,16 +66,46 @@ func ToolSummary(name string, input json.RawMessage) string {
 			return d
 		}
 		return pick("command")
+	case "run_command":
+		if d := pick("toolSummary"); d != "" {
+			return d
+		}
+		return pick("CommandLine", "command")
+	case "manage_task":
+		act := pick("Action", "action")
+		tid := pick("TaskId", "task_id")
+		if act != "" && tid != "" {
+			return act + " " + tid
+		}
+		return firstNonEmptySummary(act, tid)
 	case "Read", "Edit", "Write", "NotebookEdit":
 		return pick("file_path", "notebook_path")
+	case "read_file", "edit_file", "write_file", "list_dir", "view_file", "replace_file_content", "multi_replace_file_content":
+		return pick("Path", "path", "TargetFile", "DirectoryPath")
 	case "Grep", "Glob":
 		return pick("pattern")
+	case "grep_search", "find_by_name":
+		return pick("Query", "Pattern", "SearchPath", "SearchDirectory")
 	case "Agent", "Task":
 		return pick("description")
+	case "invoke_subagent":
+		return pick("Role", "Description", "Task", "TypeName")
 	case "Skill":
 		return pick("skill")
-	case "WebFetch", "WebSearch":
-		return pick("url", "query")
+	case "WebFetch", "WebSearch", "search_web", "read_url_content":
+		return pick("url", "Url", "query", "Query", "domain")
+	case "update_focus":
+		return pick("focus")
+	case "update_steps":
+		if steps, ok := m["steps"].([]any); ok {
+			for _, raw := range steps {
+				if sm, ok := raw.(map[string]any); ok && sm["status"] == "in_progress" {
+					if title, ok := sm["title"].(string); ok && title != "" {
+						return title
+					}
+				}
+			}
+		}
 	}
 	// The longest string field; of two as long, the one whose key sorts first.
 	keys := make([]string, 0, len(m))
@@ -90,4 +120,13 @@ func ToolSummary(name string, input json.RawMessage) string {
 		}
 	}
 	return best
+}
+
+func firstNonEmptySummary(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }

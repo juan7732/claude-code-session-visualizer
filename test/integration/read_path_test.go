@@ -28,14 +28,17 @@ func TestList_ShowsSeededSession(t *testing.T) {
 	res = h.Run("list", "--json")
 	res.AssertOK(t)
 	var rows []struct {
-		ID       string   `json:"id"`
-		Requests int      `json:"requests"`
-		Cost     *float64 `json:"claude_code_cost_usd"`
+		ID         string   `json:"id"`
+		Harness    string   `json:"harness"`
+		Requests   int      `json:"requests"`
+		APICost    *float64 `json:"cost_usd"`
+		CacheSaved *float64 `json:"cache_saved_usd"`
+		Cost       *float64 `json:"claude_code_cost_usd"`
 	}
 	if err := json.Unmarshal([]byte(res.Stdout), &rows); err != nil {
 		t.Fatalf("not JSON: %v\n%s", err, res.Stdout)
 	}
-	if len(rows) != 1 || rows[0].ID != id || rows[0].Requests != 7 || rows[0].Cost == nil || *rows[0].Cost != 0.42 {
+	if len(rows) != 1 || rows[0].ID != id || rows[0].Harness != "claude" || rows[0].Requests != 7 || rows[0].APICost == nil || *rows[0].APICost <= 0 || rows[0].CacheSaved == nil || *rows[0].CacheSaved <= 0 || rows[0].Cost == nil || *rows[0].Cost != 0.42 {
 		t.Fatalf("rows = %+v", rows)
 	}
 
@@ -100,7 +103,7 @@ func TestStats_HumanAndJSON(t *testing.T) {
 
 	res := h.Run("stats", id, "--context")
 	res.AssertOK(t)
-	for _, want := range []string{"Tokens (once per action, subagents included)", "claude-haiku-5-5", "Bash", "Compactions", "Context window per action", "$0.42"} {
+	for _, want := range []string{"Tokens (once per action, subagents included)", "claude-haiku-5-5", "Bash", "Compactions", "Context window per action", "API-equivalent", "$0.42"} {
 		if !strings.Contains(res.Stdout, want) {
 			t.Errorf("stats lacks %q:\n%s", want, res.Stdout)
 		}
@@ -161,7 +164,7 @@ func TestOverview_AddsSessionsUpFromTheIndex(t *testing.T) {
 
 	res := h.Run("overview")
 	res.AssertOK(t)
-	for _, want := range []string{"Sessions  1 in 1 project", "By project", "-Users-me-work", "By day", "Tools", "Bash", "Models", "Time      wall"} {
+	for _, want := range []string{"Sessions  1 in 1 project", "API-equivalent", "By project", "-Users-me-work", "By day", "Tools", "Bash", "Models", "Time      wall"} {
 		if !strings.Contains(res.Stdout, want) {
 			t.Errorf("overview lacks %q:\n%s", want, res.Stdout)
 		}

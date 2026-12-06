@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/catalog"
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/pricing"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/stats"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/store"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/transcript"
@@ -21,29 +22,53 @@ type ListRow struct {
 	ArchivedOnly bool `json:"archived_only,omitempty"`
 }
 
+// ValidHarness reports whether h is an accepted harness filter ("" for all,
+// "claude", or "antigravity").
+func ValidHarness(h string) bool {
+	return h == "" || h == transcript.HarnessClaude || h == transcript.HarnessAntigravity
+}
+
 // List merges the sessions on disk with those that exist only in the archive,
 // most recent activity first. With useIndex, summaries of unchanged sessions
 // come from the index and new ones are indexed; without it every transcript
 // is parsed and nothing is written.
 func (a *Archive) List(rep *catalog.Report, project string, useIndex bool, limit int, warn func(error)) ([]ListRow, error) {
+	return a.ListWithHarness(rep, project, "", useIndex, limit, warn)
+}
+
+// ListWithHarness is List narrowed to one harness when harness is non-empty.
+func (a *Archive) ListWithHarness(rep *catalog.Report, project, harness string, useIndex bool, limit int, warn func(error)) ([]ListRow, error) {
+	if !ValidHarness(harness) {
+		return nil, fmt.Errorf("unknown harness %q (one of: claude, antigravity)", harness)
+	}
 	match := func(slug string) bool {
 		return project == "" || strings.Contains(strings.ToLower(slug), strings.ToLower(project))
+	}
+	matchHarness := func(h string) bool {
+		if h == "" {
+			h = transcript.HarnessClaude
+		}
+		return harness == "" || h == harness
 	}
 	var rows []ListRow
 	onDisk := map[string]bool{}
 	for _, l := range rep.Sessions() {
-		if l.File.Kind != "main" || !match(l.Project.Slug) {
+		if l.File.Kind != "main" {
 			continue
 		}
 		onDisk[l.File.ID] = true
+		if !match(l.Project.Slug) || !matchHarness(l.File.Harness) {
+			continue
+		}
 		var sum stats.Summary
 		var err error
 		if useIndex {
 			sum, _, err = a.Summary(l)
 		} else {
 			var s *transcript.Session
-			if s, err = transcript.Load(l.File.Path); err == nil {
-				sum = stats.Compute(s, l.Project.Slug, stats.Options{})
+			if s, err = catalog.LoadSession(l); err == nil {
+				s.ApplyPricing(a.pricing())
+				sum = stats.Compute(s, l.Project.Slug, stats.Options{Pricing: a.pricing()})
 			}
 		}
 		if err != nil {
@@ -59,13 +84,30 @@ func (a *Archive) List(rep *catalog.Report, project string, useIndex bool, limit
 		return nil, err
 	}
 	for _, r := range archived {
-		if !r.Archived() || onDisk[r.ID] || !match(r.Project) {
+		if !r.Archived() || onDisk[r.ID] || !match(r.Project) || !matchHarness(r.Harness) {
 			continue
 		}
 		var sum stats.Summary
-		if json.Unmarshal(r.Summary, &sum) == nil {
-			rows = append(rows, ListRow{Summary: sum, ArchivedOnly: true})
+		if useIndex && r.Schema < store.IndexedVersion {
+			if s, _, loadErr := a.Load(r.ID); loadErr == nil {
+				sum = stats.Compute(s, r.Project, stats.Options{Pricing: a.pricing()})
+				if b, mErr := json.Marshal(sum); mErr == nil {
+					r.Summary = b
+					r.Schema = store.IndexedVersion
+					_ = a.Store.UpsertSummary(r)
+				}
+			}
 		}
+		if sum.ID == "" && json.Unmarshal(r.Summary, &sum) != nil {
+			continue
+		}
+		if sum.Harness == "" {
+			sum.Harness = r.Harness
+			if sum.Harness == "" {
+				sum.Harness = transcript.HarnessClaude
+			}
+		}
+		rows = append(rows, ListRow{Summary: sum, ArchivedOnly: true})
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].LastAt.After(rows[j].LastAt) })
 	if limit > 0 && len(rows) > limit {
@@ -116,6 +158,7 @@ type Resolved struct {
 	Project      string
 	ArchivedOnly bool   // loaded from the archive because the source is gone
 	Note         string // something the caller may want to surface
+	Pricing      *pricing.Table
 
 	// memo holds what is worth computing once per parsed session. It is set
 	// for sessions that live in the cache; a one-shot Resolved computes directly.
@@ -177,17 +220,19 @@ func (e *NotFoundError) Error() string {
 // ingest refreshes what a reader has open, and does not fill the cache with
 // every session it archives.
 func (a *Archive) loadSource(l catalog.Located, onlyIfHeld bool) (Resolved, error) {
+	pt := a.pricing()
 	load := func() (Resolved, error) {
-		s, err := transcript.Load(l.File.Path)
+		s, err := catalog.LoadSession(l)
 		if err != nil {
 			return Resolved{}, err
 		}
-		return Resolved{Session: s, Project: l.Project.Slug}, nil
+		s.ApplyPricing(pt)
+		return Resolved{Session: s, Project: l.Project.Slug, Pricing: pt}, nil
 	}
 	if a.cache == nil || (onlyIfHeld && !a.cache.holds(l.File.Path)) {
 		return load()
 	}
-	return a.cache.get(l.File.Path, sourceFingerprint(l), l.File.Bytes+l.File.SubagentBytes, load)
+	return a.cache.get(l.File.Path, sourceFingerprint(l)+":"+pt.Digest(), l.File.Bytes+l.File.SubagentBytes, load)
 }
 
 // Resolve finds a session by id, unique prefix or transcript path: Claude
@@ -216,12 +261,13 @@ func (a *Archive) Resolve(rep *catalog.Report, query string) (Resolved, error) {
 		return Resolved{}, &NotFoundError{Query: query}
 	case 1:
 		found := archived[0]
+		pt := a.pricing()
 		load := func() (Resolved, error) {
 			s, row, err := a.Load(found.ID)
 			if err != nil {
 				return Resolved{}, err
 			}
-			res := Resolved{Session: s, Project: row.Project, ArchivedOnly: true}
+			res := Resolved{Session: s, Project: row.Project, ArchivedOnly: true, Pricing: pt}
 			if _, statErr := os.Stat(row.SourcePath); statErr == nil {
 				res.Note = row.SourcePath + " exists on disk but was not found by catalog; showing the archived copy"
 			}
@@ -230,7 +276,7 @@ func (a *Archive) Resolve(rep *catalog.Report, query string) (Resolved, error) {
 		if a.cache == nil {
 			return load()
 		}
-		stamp := fmt.Sprintf("%d:%d", found.ArchiveSize, found.ArchivedAt.UnixNano())
+		stamp := fmt.Sprintf("%d:%d:%s", found.ArchiveSize, found.ArchivedAt.UnixNano(), pt.Digest())
 		return a.cache.get(found.ArchivePath, stamp, found.ArchivedBytes, load)
 	}
 	return Resolved{}, fmt.Errorf("%q matches %d archived sessions", query, len(archived))
@@ -249,7 +295,7 @@ type SessionDoc struct {
 // Document builds the SessionDoc for a resolved session.
 func Document(r Resolved) SessionDoc {
 	return SessionDoc{Session: r.Session, Project: r.Project, ArchivedOnly: r.ArchivedOnly,
-		Summary: stats.Compute(r.Session, r.Project, stats.Options{Context: true})}
+		Summary: stats.Compute(r.Session, r.Project, stats.Options{Context: true, Pricing: r.Pricing})}
 }
 
 // Known says what the index holds of a session that names it: its title and

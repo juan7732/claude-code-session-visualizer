@@ -31,6 +31,7 @@ import (
 // Hit is one matching segment.
 type Hit struct {
 	Session  string    `json:"session"`
+	Harness  string    `json:"harness,omitempty"`
 	Project  string    `json:"project"`
 	Title    string    `json:"title"`
 	Agent    string    `json:"agent,omitempty"`
@@ -58,6 +59,7 @@ type Hit struct {
 type Options struct {
 	Mode       string // keyword (default) | meaning; see Search
 	Limit      int
+	Harness    string   // "" (all) | "claude" | "antigravity"
 	Project    string   // substring of the project slug
 	Session    string   // exact session id
 	Kinds      []string // only these kinds (see Kinds); empty means every kind
@@ -84,9 +86,22 @@ var Kinds = []string{"prompt", "assistant", "thinking", "tool_use", "tool_result
 // ErrUnknownKind: a kind filter names no kind.
 var ErrUnknownKind = errors.New("unknown kind")
 
+// ErrUnknownHarness: a harness filter names no known harness.
+var ErrUnknownHarness = errors.New("unknown harness")
+
+// Harnesses lists the harness filter values accepted by search and list.
+var Harnesses = []string{"claude", "antigravity"}
+
 // filter renders the narrowing options as SQL conditions over segments g and
 // sessions s. It is the same for both modes.
 func (opt Options) filter() (conds []string, args []any, err error) {
+	if opt.Harness != "" {
+		if !slices.Contains(Harnesses, opt.Harness) {
+			return nil, nil, fmt.Errorf("%w %q (one of: %s)", ErrUnknownHarness, opt.Harness, strings.Join(Harnesses, ", "))
+		}
+		conds = append(conds, "s.harness = ?")
+		args = append(args, opt.Harness)
+	}
 	if opt.Session != "" {
 		conds = append(conds, "g.session = ?")
 		args = append(args, opt.Session)
@@ -253,7 +268,7 @@ func Run(st *store.Store, query string, opt Options) ([]Hit, error) {
 	}
 	where := append([]string{"fts MATCH ?"}, conds...)
 	args := append([]any{FTSQuery(terms, opt.PrefixLast)}, condArgs...)
-	q := `SELECT g.id, g.session, s.project, s.title, g.agent, g.turn, g.action, g.kind, g.tool, g.at, g.text,
+	q := `SELECT g.id, g.session, s.harness, s.project, s.title, g.agent, g.turn, g.action, g.kind, g.tool, g.at, g.text,
 	             snippet(fts, 0, '«', '»', '…', 14), bm25(fts)
 	      FROM fts JOIN segments g ON g.id = fts.rowid JOIN sessions s ON s.id = g.session
 	      WHERE ` + strings.Join(where, " AND ") + ` ORDER BY bm25(fts) LIMIT 1000`
@@ -275,7 +290,7 @@ func Run(st *store.Store, query string, opt Options) ([]Hit, error) {
 		var at sql.NullString
 		var text string
 		var bm float64
-		if err := rows.Scan(&h.seg, &h.Session, &h.Project, &h.Title, &h.Agent, &h.Turn, &h.Action, &h.Kind, &h.Tool, &at, &text, &h.Snippet, &bm); err != nil {
+		if err := rows.Scan(&h.seg, &h.Session, &h.Harness, &h.Project, &h.Title, &h.Agent, &h.Turn, &h.Action, &h.Kind, &h.Tool, &at, &text, &h.Snippet, &bm); err != nil {
 			return nil, err
 		}
 		if at.Valid {

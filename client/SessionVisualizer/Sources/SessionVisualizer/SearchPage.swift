@@ -65,7 +65,13 @@ struct SearchPage: View {
                 .labelsHidden().fixedSize()
                 .help("Keyword finds the words you typed. Meaning finds what was said about it, shared words or not; it reads prompts, replies and thinking, not tool calls. Hybrid lists what is close in meaning first, then the keyword hits.")
             }
-            .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 8)
+            .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 6)
+
+            HStack {
+                HarnessFilterBar(selection: Binding(get: { state.harness }, set: { state.harness = $0 }))
+                Spacer()
+            }
+            .padding(.horizontal, 12).padding(.bottom, 6)
 
             if needle.count < 2 {
                 idle(state)
@@ -248,9 +254,10 @@ struct SearchPage: View {
         state.searching = true
         defer { if state.run == run { state.searching = false } }
         // Everything first, for the counts on the scope bar; then the chosen kind on its own.
-        let allFor = mode + "\n" + needle
+        let harnessQuery = state.harness.queryValue
+        let allFor = mode + "\n" + state.harness.rawValue + "\n" + needle
         if state.allFor != allFor {
-            switch await store.search(needle, mode: mode) {
+            switch await store.search(needle, harness: harnessQuery, mode: mode) {
             case .success(let hits): (state.all, state.allFor) = (hits, allFor)
             case .failure(let error):
                 (state.all, state.allFor, state.hits, state.failure, state.searched) = ([], "", [], "\(error)", stamp)
@@ -260,7 +267,7 @@ struct SearchPage: View {
         if Task.isCancelled { return }
         var hits = state.all
         if !kind.isEmpty {
-            switch await store.search(needle, kind: kind, mode: mode) {
+            switch await store.search(needle, harness: harnessQuery, kind: kind, mode: mode) {
             case .success(let found): hits = found
             case .failure(let error):
                 (state.hits, state.failure, state.searched) = ([], "\(error)", stamp)
@@ -339,6 +346,7 @@ private struct SessionHeader: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: folded ? "chevron.right" : "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(palette.muted).frame(width: 10)
                 Text(title).font(.display(12.5)).lineLimit(1)
+                HarnessBadge(harness: session?.harness ?? hits.first?.harness, compact: true)
                 Spacer(minLength: 6)
                 Text("\(hits.count) hit\(hits.count == 1 ? "" : "s") in \(turns.count) turn\(turns.count == 1 ? "" : "s")")
                     .font(.system(size: 11)).foregroundStyle(palette.muted).fixedSize()
@@ -445,6 +453,7 @@ private struct HitPreview: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(hit.title ?? Format.shortID(hit.session)).font(.display(18)).lineLimit(1)
+                    HarnessBadge(harness: session?.harness ?? hit.harness, compact: true)
                     Text(Format.middleEllipsis(Format.homeRelative(session?.cwd ?? ""), max: 40)).font(.system(size: 12)).foregroundStyle(palette.muted)
                 }
                 Text([HitRow.place(hit), SearchKind.label(hit.kind), hit.tool, hit.at.map { Format.dateTime($0) }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))

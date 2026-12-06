@@ -28,6 +28,7 @@ final class OnboardingCenter {
 
 /// The window's content, behind the first run until it has been seen.
 struct Onboarded<Content: View>: View {
+    @Environment(AppStore.self) private var store
     @AppStorage(SettingsKey.onboardingSeen) private var seen = 0
     @ViewBuilder var content: Content
 
@@ -37,10 +38,16 @@ struct Onboarded<Content: View>: View {
             OnboardingView(firstRun: true) { seen = Onboarding.version }
         } else {
             @Bindable var center = OnboardingCenter.shared
-            content.sheet(isPresented: $center.replay) {
-                Themed { OnboardingView(firstRun: false) { center.replay = false } }
-                    .frame(width: 780, height: 600)
-            }
+            content
+                .task {
+                    if !Snapshot.keepsNothing && CacheReminders.remindByDefault() {
+                        store.reminders.requestAuthorization()
+                    }
+                }
+                .sheet(isPresented: $center.replay) {
+                    Themed { OnboardingView(firstRun: false) { center.replay = false } }
+                        .frame(width: 780, height: 600)
+                }
         }
     }
 }
@@ -117,7 +124,7 @@ struct OnboardingView: View {
 
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("SessionVisualizer shows what Claude Code did: every session as a summary, a transcript, a canvas, a timeline and its files; search across all of them; and what is at work right now.")
+            Text("SessionVisualizer shows what Claude Code and Antigravity did: every session as a summary, a transcript, a canvas, a timeline and its files; search across all of them; and what is at work right now.")
                 .font(.system(size: 14)).foregroundStyle(palette.ink2).fixedSize(horizontal: false, vertical: true)
             ForEach(OnboardingContent.promises, id: \.title) { promise in
                 Point(symbol: promise.symbol, title: promise.title, text: promise.text)
@@ -136,14 +143,14 @@ struct OnboardingView: View {
                     if let oldest = facts.oldest { Figure(value: oldest.formatted(.dateTime.month(.abbreviated).day()), label: "the oldest") }
                 }
             }
-            Point(symbol: "archivebox", title: "A copy that stays", text: "SessionVisualizer keeps a lossless copy of every session in ~/.sessionkit, compressed, with an index beside it for search. It only ever adds to it: a session Claude Code has deleted is still here.")
+            Point(symbol: "archivebox", title: "A copy that stays", text: "SessionVisualizer keeps a lossless copy of every Claude Code and Antigravity session in ~/.sessionkit, compressed, with an index beside it for search. It only ever adds to it: a session deleted from disk is still here.")
             Point(symbol: "trash.slash", title: "Yours to remove", text: "Delete ~/.sessionkit and it is gone. Nothing else is written anywhere.")
         }
     }
 
     private var archiver: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("A small program, skit, does the reading and the keeping. It runs in the background from login on, archives each session as Claude Code writes it, and is what this window asks for everything it shows.")
+            Text("A small program, skit, does the reading and the keeping. It runs in the background from login on, archives each session as Claude Code or Antigravity writes it, and is what this window asks for everything it shows.")
                 .font(.system(size: 14)).foregroundStyle(palette.ink2).fixedSize(horizontal: false, vertical: true)
             Point(symbol: "gearshape.2", title: "What gets installed", text: "One login item, dev.sessionkit.skit, that runs \"skit serve\". It listens on a socket in ~/.sessionkit that only you can open, and on no network port.")
             Point(symbol: "xmark.bin", title: "How to remove it", text: "\"skit service uninstall\" in a terminal, or remove it in System Settings › General › Login Items. The archive stays until you delete it.")
@@ -365,8 +372,8 @@ nonisolated enum OnboardingContent {
     ]
 
     static let promises: [(symbol: String, title: String, text: String)] = [
-        ("eye", "It only reads Claude Code's files", "Your sessions live in ~/.claude. This app never writes there, and never changes how Claude Code works."),
-        ("internaldrive", "It keeps its own copy, on this Mac", "A lossless archive in ~/.sessionkit, so a session is still here after Claude Code has deleted it."),
+        ("eye", "It only reads your sessions' files", "Your sessions live in ~/.claude and ~/.gemini/antigravity. This app never writes there, and never changes how Claude Code or Antigravity works."),
+        ("internaldrive", "It keeps its own copy, on this Mac", "A lossless archive in ~/.sessionkit, so a session is still here after its source has been deleted."),
         ("lock", "Nothing leaves this Mac", "No account and no telemetry. The network is used for one thing, once, and only if you ask: a model for search by meaning."),
     ]
 

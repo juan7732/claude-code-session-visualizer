@@ -16,7 +16,11 @@ import Testing
 
     @Test func status() throws {
         let status = try decode(EngineStatus.self, "status.json")
-        #expect(status.sessionsOnDisk == 4)
+        let hasAG = ProcessInfo.processInfo.environment["SKIT_FIXTURES"] != nil || status.antigravityDir != nil
+        #expect(status.sessionsOnDisk == (hasAG ? 5 : 4))
+        if hasAG {
+            #expect(status.antigravitySessionsOnDisk == 1 && status.antigravityDir?.hasSuffix(".gemini/antigravity") == true)
+        }
         #expect(status.skitHome.hasSuffix(".sessionkit"))
         #expect(status.live.first?.sessionId == id)
         #expect(status.cachedSessions != nil)
@@ -24,14 +28,28 @@ import Testing
 
     @Test func sessionRows() throws {
         let rows = try decode([SessionSummary].self, "sessions.json")
+        let hasAG = ProcessInfo.processInfo.environment["SKIT_FIXTURES"] != nil || rows.contains { $0.id.hasPrefix("eeeeeeee") }
         let row = try #require(rows.first { $0.id == id })
-        #expect(rows.count == 4)
+        #expect(rows.count == (hasAG ? 5 : 4))
+        #expect(row.harness == "claude")
         #expect(row.requests == 7)
         #expect(row.turns == 2)
         #expect(row.usage.outputTokens > 0)
+        #expect(row.costUsd != nil && (row.costUsd ?? 0) > 0)
+        #expect(row.cacheSavedUsd != nil && (row.cacheSavedUsd ?? 0) > 0)
+        #expect(row.prLinks?.first?.prNumber == 1 && row.prLinks?.first?.prUrl == "https://github.com/x/y/pull/1")
         #expect(row.lastAt > row.firstAt)
         #expect(row.models.isEmpty == false)
         #expect(row.context == nil)
+
+        if hasAG {
+            // Antigravity conversation in the same /Users/me/work workspace merges under the same project slug.
+            let ag = try #require(rows.first { $0.id.hasPrefix("eeeeeeee") })
+            #expect(ag.harness == "antigravity" && ag.project == "-Users-me-work" && ag.cwd == "/Users/me/work")
+            #expect(ag.title == "Unified Antigravity fixture")
+            #expect(ag.subagents == 1 && ag.compactions == 1 && ag.images == 1)
+            #expect(ag.costUsd != nil && (ag.costUsd ?? 0) > 0)
+        }
 
         // A session that was opened and never used: every count is zero and every list is empty.
         let empty = try #require(rows.first { $0.id.hasPrefix("bbbbbbbb") })
@@ -104,9 +122,11 @@ import Testing
 
     @Test func document() throws {
         let doc = try decode(SessionDocument.self, "document.json")
-        #expect(doc.id == id)
+        #expect(doc.id == id && doc.harness == "claude")
         #expect(doc.prompts.count == 2 && doc.turns.count == 2 && doc.actions.count == 6 && doc.toolCalls.count == 4)
         #expect(doc.summary.requests == 7)
+        #expect(doc.cost?.totalCostUsd == 0.42 && doc.cost?.modelUsage?["claude-fable-5-1"]?.inputTokens == 9)
+        #expect(doc.prLinks.first?.prRepository == "x/y")
 
         // A turn refers to its prompt and its actions by index.
         let first = doc.turns[0]
@@ -130,11 +150,13 @@ import Testing
         #expect(open.endedAt == nil && open.duration == nil && open.resultHead == nil && !open.isError)
 
         let cut = try #require(doc.compactions.first)
-        #expect(cut.metadata?.preTokens == 6400 && cut.metadata?.trigger == "auto")
+        #expect(cut.metadata?.preTokens == 6400 && cut.metadata?.postTokens == 900 && cut.metadata?.cumulativeDroppedTokens == 5500 && cut.metadata?.trigger == "auto")
+        #expect(cut.metadata?.preservedSegment?.headUuid == "a6" && cut.metadata?.preservedMessages?.allUuids == ["a6", "u4b"])
         #expect(cut.summary?.isEmpty == false)
 
         let sub = try #require(doc.subagents.first)
-        #expect(sub.toolUseId == "toolu_03" && sub.meta?.model == "haiku")
+        #expect(sub.toolUseId == "toolu_03" && sub.meta?.agentType == "general-purpose" && sub.meta?.toolUseId == "toolu_03" && sub.meta?.model == "haiku")
+        #expect(doc.turns[0].costUsd != nil && doc.actions[0].costUsd != nil)
         #expect(sub.session?.actions.count == 2)
         #expect(doc.toolCalls.contains { $0.id == sub.toolUseId })
     }
@@ -196,7 +218,9 @@ import Testing
         #expect(overview.totals.actions == rows.map(\.requests).reduce(0, +))
         #expect(overview.totals.toolCalls == rows.map(\.toolCalls).reduce(0, +))
         #expect(overview.days.map(\.actions).reduce(0, +) == overview.totals.actions)
+        let hasAG = ProcessInfo.processInfo.environment["SKIT_FIXTURES"] != nil || rows.contains { $0.id.hasPrefix("eeeeeeee") }
         #expect(overview.projects.map(\.sessions).reduce(0, +) == overview.sessions)
+        #expect(overview.totals.costUsd != nil && overview.totals.pricedSessions == (hasAG ? 4 : 3) && overview.totals.unknownCostSessions == 0)
         let day = try #require(overview.days.first)
         #expect(day.day.count == 10 && !day.sessions.isEmpty)
         #expect(abs(overview.time.wall - (overview.time.waitingForYou + overview.time.waitingForBackground + overview.time.seconds)) < 0.01)
@@ -229,7 +253,8 @@ import Testing
     /// `skit now`: the sessions at work, each with what it is doing and its prompt cache.
     @Test func sessionsAtWorkNow() throws {
         let report = try decode(NowReport.self, "now.json")
-        #expect(report.windowMinutes == 600 && report.sessions.count == 4 && report.runningOutsideWindow == 0)
+        let hasAG = ProcessInfo.processInfo.environment["SKIT_FIXTURES"] != nil || report.sessions.contains { $0.id.hasPrefix("eeeeeeee") }
+        #expect(report.windowMinutes == 600 && report.sessions.count == (hasAG ? 5 : 4) && report.runningOutsideWindow == 0)
         func session(_ prefix: String) throws -> NowReport.Session { try #require(report.sessions.first { $0.id.hasPrefix(prefix) }) }
         // A process that waits inside a turn; Claude Code's own words say for what.
         let blocked = try session("cccccccc")
@@ -246,12 +271,54 @@ import Testing
         let cache = try #require(working.cache)
         #expect(cache.ttlSeconds == 3600 && cache.readTokens == 900 && cache.writtenTokens == 86 && cache.uncachedTokens == 14 && cache.contextTokens == 1000 && cache.hitRatio == 0.9)
         #expect(cache.expiresAt == cache.lastRequestAt.addingTimeInterval(3600) && cache.secondsLeft == 0)
+        if hasAG {
+            // Antigravity session running via daemon: implicit Gemini cache, update_focus phrase, and Antigravity.app host.
+            let ag = try session("eeeeeeee")
+            #expect(ag.harness == "antigravity" && ag.running && ag.state == .model && ag.focus == "Verifying unified session archive")
+            #expect(ag.cache?.implicit == true && ag.cache?.ttlSeconds == 3600 && ag.cache?.writtenTokens == 0)
+            #expect(ag.host?.app == "Antigravity" && ag.host?.appPath == "/Applications/Antigravity.app" && ag.host?.open == "/Users/me/work")
+        }
         // No process: closed, with what it last said; and a transcript nothing was asked in.
         let closed = try session("aaaaaaaa")
         #expect(closed.state == .closed && !closed.running && closed.pid == nil && closed.host == nil && closed.title == "Synthetic basics" && closed.said?.isEmpty == false)
         #expect(closed.cache?.expiresAt == nil && closed.cache?.ttlSeconds == 0, "its requests' usage does not say how long their writes live")
         let empty = try session("bbbbbbbb")
         #expect(empty.state == .closed && empty.cache == nil && empty.lastPrompt == nil && (empty.title ?? "").isEmpty)
+    }
+
+    /// Antigravity session document, relations, archive, and harness-filtered search.
+    @Test func antigravityDocumentRelationsArchiveAndSearch() throws {
+        let status = try decode(EngineStatus.self, "status.json")
+        guard ProcessInfo.processInfo.environment["SKIT_FIXTURES"] != nil || status.antigravityDir != nil else { return }
+        let doc = try decode(SessionDocument.self, "document-antigravity.json")
+        #expect(doc.id == "eeeeeeee-0000-0000-0000-000000000005" && doc.harness == "antigravity")
+        #expect(doc.prompts.count == 1 && doc.turns.count == 2 && doc.actions.count == 3 && doc.compactions.count == 1)
+        #expect(doc.prompts[0].text == "Build unified archive support and verify tests.")
+        #expect(doc.prompts[0].context.count == 1)
+        #expect(doc.turns[0].origin == "human" && doc.turns[1].origin == "system")
+        // CHECKPOINT tokens are rolled into Totals.Usage and priced.
+        #expect(doc.summary.usage.inputTokens == 2000 + 500 + 1200 + 1000 + 500 + 600)
+        #expect(doc.summary.costUsd != nil && (doc.summary.costUsd ?? 0) > 0)
+        // Spilled step output resolved cleanly in action detail and indexed in FTS5.
+        let runCall = try #require(doc.toolCalls.first { $0.name == "run_command" })
+        #expect(runCall.paired && abs((runCall.duration ?? 0) - 3.0) < 1e-6)
+        let actionDetail = try decode(ActionDetail.self, "action-antigravity.json")
+        let spilledCall = try #require(actionDetail.toolCalls.first { $0.name == "run_command" })
+        #expect(spilledCall.result?.hasPrefix("spilled full output line 1") == true)
+        #expect(spilledCall.resultSource?.hasSuffix("steps/4/output.txt") == true)
+        // Child subagent attached to invoke_subagent.
+        let sub = try #require(doc.subagents.first)
+        #expect(sub.meta?.agentType == "explorer" && sub.session?.actions.count == 2)
+
+        let rel = try decode(Relations.self, "relations-antigravity.json")
+        #expect(rel.files.contains { $0.path.hasSuffix("/plan.md") && $0.writes == 1 })
+        #expect(rel.handbacks.count == 1)
+
+        let archived = try decode([ArchiveResult].self, "archive-antigravity.json")
+        #expect(archived.first?.id == doc.id && archived.first?.action == "archived")
+
+        let hits = try decode([SearchHit].self, "search-antigravity.json")
+        #expect(!hits.isEmpty && hits.allSatisfy { $0.session == doc.id && $0.harness == "antigravity" })
     }
 
     /// `skit primitives`: what is installed where, on offer, and used; then one item with its sessions.

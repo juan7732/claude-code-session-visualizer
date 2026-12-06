@@ -1,8 +1,10 @@
 package catalog
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -51,6 +53,36 @@ func TestInspectDir(t *testing.T) {
 	}
 	if len(r.Live) != 1 || r.Live[0].PID != 42 || r.Live[0].Status != "busy" {
 		t.Fatalf("live = %+v", r.Live)
+	}
+}
+
+func TestLiveSessionEmitsSnakeCaseAndReadsCamelCase(t *testing.T) {
+	raw := `{"pid":42,"sessionId":"s1","cwd":"/w","name":"n","status":"waiting","version":"2","waitingFor":"approve","startedAt":10,"updatedAt":20,"statusUpdatedAt":30}`
+	var l LiveSession
+	if err := json.Unmarshal([]byte(raw), &l); err != nil {
+		t.Fatal(err)
+	}
+	if l.SessionID != "s1" || l.WaitingFor != "approve" || l.StartedAt != 10 || l.UpdatedAt != 20 || l.StatusUpdatedAt != 30 {
+		t.Fatalf("decoded = %+v", l)
+	}
+	b, err := json.Marshal(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []string{`"session_id":"s1"`, `"waiting_for":"approve"`, `"started_at":10`, `"updated_at":20`, `"status_updated_at":30`} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("marshaled LiveSession missing %s: %s", want, s)
+		}
+	}
+	for _, bad := range []string{`"sessionId"`, `"waitingFor"`, `"startedAt"`, `"updatedAt"`, `"statusUpdatedAt"`} {
+		if strings.Contains(s, bad) {
+			t.Fatalf("marshaled LiveSession leaked camelCase %s: %s", bad, s)
+		}
+	}
+	var roundTrip LiveSession
+	if err := json.Unmarshal(b, &roundTrip); err != nil || roundTrip != l {
+		t.Fatalf("round-trip = %+v %v", roundTrip, err)
 	}
 }
 

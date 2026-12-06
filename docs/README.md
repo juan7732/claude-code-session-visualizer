@@ -27,5 +27,6 @@ eval is what keeps these notes honest.
 | `relations-and-client-routes.md` | What the engine derives between records, and the routes the app reads                         |
 | `now.md`                         | Sessions at work: what is read, the states, the prompt cache, the editor window               |
 | `primitives.md`                  | Skills, agents, connectors, hooks: how installed, offered and used are counted                |
+| `antigravity.md`                 | Antigravity (`~/.gemini`) layout, Gemini step transcripts, checkpoints, implicit cache        |
 | `launch/`                        | Pictures of every page on made-up sessions, the script that takes them, questions and answers |
 | `releasing.md`                   | How a release is made: the tag, the notarised build, the GitHub release, the Homebrew cask    |

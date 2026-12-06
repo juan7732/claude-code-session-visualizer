@@ -13,13 +13,22 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/pricing"
+)
+
+// HarnessClaude and HarnessAntigravity identify the harness that produced a session.
+const (
+	HarnessClaude      = "claude"
+	HarnessAntigravity = "antigravity"
 )
 
 // Session is a parsed transcript: the records, the uuid tree, and the
 // structures assembled from them.
 type Session struct {
-	ID   string `json:"id"`
-	Path string `json:"path,omitempty"`
+	ID      string `json:"id"`
+	Harness string `json:"harness"`
+	Path    string `json:"path,omitempty"`
 
 	Title       string    `json:"title,omitempty"`
 	Slug        string    `json:"slug,omitempty"`
@@ -106,11 +115,13 @@ type Action struct {
 	SyntheticKind string `json:"synthetic_kind,omitempty"`
 	// Rewound is true when the action sits on a branch the conversation left.
 	// Its usage was still spent and is still counted.
-	Rewound   bool        `json:"rewound,omitempty"`
-	Usage     Usage       `json:"usage"`
-	Blocks    []Block     `json:"blocks"`
-	Records   []*Record   `json:"-"`
-	ToolCalls []*ToolCall `json:"-"`
+	Rewound       bool        `json:"rewound,omitempty"`
+	Usage         Usage       `json:"usage"`
+	CostUSD       *float64    `json:"cost_usd,omitempty"`
+	CacheSavedUSD *float64    `json:"cache_saved_usd,omitempty"`
+	Blocks        []Block     `json:"blocks"`
+	Records       []*Record   `json:"-"`
+	ToolCalls     []*ToolCall `json:"-"`
 }
 
 // Text returns the action's visible text blocks joined.
@@ -146,16 +157,18 @@ func (t *Action) Thinking() string {
 // is then that origin), followed by every Action the agent took until it
 // stopped. Compactions and errors that happened during the turn are attached.
 type Turn struct {
-	Index       int           `json:"index"`
-	Origin      string        `json:"origin"`
-	Prompt      *Prompt       `json:"prompt,omitempty"`
-	StartAt     time.Time     `json:"start_at"`
-	EndAt       time.Time     `json:"end_at"`
-	Actions     []*Action     `json:"actions"`
-	ToolCalls   int           `json:"tool_calls"`
-	Usage       Usage         `json:"usage"`
-	Compactions []*Compaction `json:"compactions,omitempty"`
-	APIErrors   int           `json:"api_errors,omitempty"`
+	Index         int           `json:"index"`
+	Origin        string        `json:"origin"`
+	Prompt        *Prompt       `json:"prompt,omitempty"`
+	StartAt       time.Time     `json:"start_at"`
+	EndAt         time.Time     `json:"end_at"`
+	Actions       []*Action     `json:"actions"`
+	ToolCalls     int           `json:"tool_calls"`
+	Usage         Usage         `json:"usage"`
+	CostUSD       *float64      `json:"cost_usd,omitempty"`
+	CacheSavedUSD *float64      `json:"cache_saved_usd,omitempty"`
+	Compactions   []*Compaction `json:"compactions,omitempty"`
+	APIErrors     int           `json:"api_errors,omitempty"`
 	// Rewound is true when the whole turn sits on a branch the conversation
 	// left: its prompt was rewound, or (with no prompt) every action was.
 	Rewound bool `json:"rewound,omitempty"`
@@ -215,13 +228,18 @@ func (c *ToolCall) ResultText() string {
 	return c.Result.Message.Content[c.ResultIdx].PlainText()
 }
 
-// Compaction is a compact_boundary system record with the summary that followed it.
+// Compaction is a compact_boundary system record (or Antigravity CHECKPOINT)
+// with the summary that followed it.
 type Compaction struct {
-	At         time.Time        `json:"at"`
-	Metadata   *CompactMetadata `json:"metadata,omitempty"`
-	Boundary   *Record          `json:"-"`
-	Summary    *Record          `json:"-"`
-	SummaryTxt string           `json:"summary,omitempty"`
+	At            time.Time        `json:"at"`
+	Metadata      *CompactMetadata `json:"metadata,omitempty"`
+	Boundary      *Record          `json:"-"`
+	Summary       *Record          `json:"-"`
+	SummaryTxt    string           `json:"summary,omitempty"`
+	Usage         *Usage           `json:"usage,omitempty"`
+	Model         string           `json:"model,omitempty"`
+	CostUSD       *float64         `json:"cost_usd,omitempty"`
+	CacheSavedUSD *float64         `json:"cache_saved_usd,omitempty"`
 }
 
 // Subagent is a transcript under <session>/subagents/.
@@ -235,12 +253,36 @@ type Subagent struct {
 
 // SubagentMeta is agent-<id>.meta.json.
 type SubagentMeta struct {
-	AgentType   string `json:"agentType"`
+	AgentType   string `json:"agent_type"`
 	Description string `json:"description"`
-	ToolUseID   string `json:"toolUseId"`
-	SpawnDepth  int    `json:"spawnDepth"`
+	ToolUseID   string `json:"tool_use_id"`
+	SpawnDepth  int    `json:"spawn_depth"`
 	Model       string `json:"model"`
 	Finished    bool   `json:"finished"`
+}
+
+func (m *SubagentMeta) UnmarshalJSON(data []byte) error {
+	type plain SubagentMeta
+	var aux struct {
+		plain
+		CamelAgentType  string `json:"agentType"`
+		CamelToolUseID  string `json:"toolUseId"`
+		CamelSpawnDepth int    `json:"spawnDepth"`
+	}
+	if err := lenient(json.Unmarshal(data, &aux)); err != nil {
+		return err
+	}
+	*m = SubagentMeta(aux.plain)
+	if m.AgentType == "" {
+		m.AgentType = aux.CamelAgentType
+	}
+	if m.ToolUseID == "" {
+		m.ToolUseID = aux.CamelToolUseID
+	}
+	if m.SpawnDepth == 0 {
+		m.SpawnDepth = aux.CamelSpawnDepth
+	}
+	return nil
 }
 
 // Totals are the exact counts the parser eval pins.
@@ -293,24 +335,58 @@ func Parse(r io.Reader) (*Session, error) {
 
 // Load parses the file at path and its subagents directory
 // (<dir>/<session-id>/subagents/agent-*.jsonl).
+//
+// DECISION (issue #11): the file's canonical session ID is always authoritative.
+// Forked, copied or resumed transcripts can carry an earlier sessionId on some
+// records; letting s.ID take that value disagreed with catalog/store IDs and
+// broke foreign-key references on segments.
 func Load(path string) (*Session, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	s, err := Parse(f)
+	var s *Session
+	if isAntigravityPath(path) {
+		s, err = ParseAntigravity(f)
+	} else {
+		s, err = Parse(f)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	s.Path = path
-	if s.ID == "" {
-		s.ID = strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	if id := fileSessionID(path); id != "" {
+		s.ID = id
 	}
-	if err := s.loadSubagents(filepath.Join(filepath.Dir(path), s.ID, "subagents")); err != nil {
-		return nil, err
+	if s.Harness != HarnessAntigravity {
+		if err := s.loadSubagents(filepath.Join(filepath.Dir(path), s.ID, "subagents")); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
+}
+
+// fileSessionID extracts the canonical session ID from a transcript file path,
+// matching catalog's main, orphaned, superseded, and Antigravity brain naming rules.
+func fileSessionID(path string) string {
+	clean := filepath.Clean(path)
+	logsDir := filepath.Dir(clean)
+	sysDir := filepath.Dir(logsDir)
+	if filepath.Base(logsDir) == "logs" && filepath.Base(sysDir) == ".system_generated" {
+		return strings.ToLower(filepath.Base(filepath.Dir(sysDir)))
+	}
+	base := filepath.Base(clean)
+	if strings.HasSuffix(base, ".jsonl.zst") {
+		return strings.TrimSuffix(base, ".jsonl.zst")
+	}
+	if i := strings.Index(base, ".orphaned-"); i > 0 && strings.HasSuffix(base, ".jsonl") {
+		return base[:i]
+	}
+	if i := strings.Index(base, ".jsonl.superseded-"); i > 0 {
+		return base[:i]
+	}
+	return strings.TrimSuffix(base, ".jsonl")
 }
 
 func (s *Session) loadSubagents(dir string) error {
@@ -373,7 +449,11 @@ const SyntheticModel = "<synthetic>"
 
 // Build assembles a Session from records in file order.
 func Build(recs []*Record) *Session {
+	if isAntigravityRecords(recs) {
+		return BuildAntigravity(recs)
+	}
 	s := &Session{
+		Harness:      HarnessClaude,
 		Records:      recs,
 		byUUID:       make(map[string]*Record, len(recs)),
 		UnknownTypes: map[string]int{},
@@ -499,8 +579,87 @@ func Build(recs []*Record) *Session {
 	s.buildChain(leaf)
 	s.markRewound()
 	s.groupTurns(actionsByReq)
+	s.ApplyPricing(pricing.Starter())
 	s.noNullLists()
 	return s
+}
+
+// ApplyPricing computes API-equivalent USD costs and prompt-cache savings on
+// every action, turn, and subagent session using tb (or pricing.Starter() when nil).
+func (s *Session) ApplyPricing(tb *pricing.Table) {
+	if tb == nil {
+		tb = pricing.Starter()
+	}
+	for _, a := range s.Actions {
+		model := a.Model
+		if a.Synthetic {
+			model = SyntheticModel
+		}
+		if cost, saved, ok := tb.Compute(model, a.Usage.PricingTokens()); ok {
+			c, sv := cost, saved
+			a.CostUSD, a.CacheSavedUSD = &c, &sv
+		} else {
+			a.CostUSD, a.CacheSavedUSD = nil, nil
+		}
+	}
+	for _, c := range s.Compactions {
+		if c.Usage == nil {
+			c.CostUSD, c.CacheSavedUSD = nil, nil
+			continue
+		}
+		if cost, saved, ok := tb.Compute(c.Model, c.Usage.PricingTokens()); ok {
+			co, sv := cost, saved
+			c.CostUSD, c.CacheSavedUSD = &co, &sv
+		} else {
+			c.CostUSD, c.CacheSavedUSD = nil, nil
+		}
+	}
+	for _, t := range s.Turns {
+		hasCompactionUsage := false
+		for _, c := range t.Compactions {
+			if c.Usage != nil {
+				hasCompactionUsage = true
+				break
+			}
+		}
+		if len(t.Actions) == 0 && !hasCompactionUsage {
+			t.CostUSD, t.CacheSavedUSD = nil, nil
+			continue
+		}
+		var cost, saved float64
+		known := true
+		for _, a := range t.Actions {
+			if a.CostUSD == nil || a.CacheSavedUSD == nil {
+				known = false
+				break
+			}
+			cost += *a.CostUSD
+			saved += *a.CacheSavedUSD
+		}
+		if known {
+			for _, c := range t.Compactions {
+				if c.Usage == nil {
+					continue
+				}
+				if c.CostUSD == nil || c.CacheSavedUSD == nil {
+					known = false
+					break
+				}
+				cost += *c.CostUSD
+				saved += *c.CacheSavedUSD
+			}
+		}
+		if known {
+			t.CostUSD, t.CacheSavedUSD = &cost, &saved
+		} else {
+			t.CostUSD, t.CacheSavedUSD = nil, nil
+		}
+	}
+	for _, sa := range s.Subagents {
+		if sa.Session != nil {
+			sa.Session.ApplyPricing(tb)
+		}
+	}
 }
 
 // noNullLists makes every list in the session document a list. A nil slice is
@@ -920,17 +1079,62 @@ func (s *Session) SpilledPath(c *ToolCall) (path string, ok bool) {
 	if c == nil || c.Spilled == "" {
 		return "", false
 	}
+	recorded := filepath.Clean(c.Spilled)
+	// Antigravity spills large outputs to <brain>/<id>/.system_generated/steps/<idx>/output.txt
+	// (mirrored in the archive under <archive>/antigravity/<project>/<id>/steps/<idx>/output.txt).
+	if filepath.Base(recorded) == "output.txt" {
+		stepIdx := filepath.Base(filepath.Dir(recorded))
+		stepsDir := filepath.Dir(filepath.Dir(recorded))
+		if isDigits(stepIdx) && filepath.Base(stepsDir) == "steps" {
+			if s.Path != "" {
+				// Archive companion directory: <dir>/<session-id>/steps/<idx>/output.txt
+				if s.ID != "" {
+					arch := filepath.Join(filepath.Dir(s.Path), s.ID, "steps", stepIdx, "output.txt")
+					if isRegular(arch) {
+						return arch, true
+					}
+				}
+				// Live brain directory: <brain>/<id>/.system_generated/logs/transcript*.jsonl
+				logsDir := filepath.Dir(s.Path)
+				sysDir := filepath.Dir(logsDir)
+				if filepath.Base(logsDir) == "logs" && filepath.Base(sysDir) == ".system_generated" {
+					live := filepath.Join(sysDir, "steps", stepIdx, "output.txt")
+					if isRegular(live) {
+						return live, true
+					}
+				}
+			}
+			sysGenDir := filepath.Dir(stepsDir)
+			convDir := filepath.Dir(sysGenDir)
+			if filepath.IsAbs(recorded) && filepath.Base(sysGenDir) == ".system_generated" &&
+				(s.ID == "" || strings.EqualFold(filepath.Base(convDir), s.ID)) && isRegular(recorded) {
+				return recorded, true
+			}
+			return "", false
+		}
+	}
 	if s.Path != "" {
 		local := filepath.Join(filepath.Dir(s.Path), s.ID, "tool-results", filepath.Base(c.Spilled))
 		if isRegular(local) {
 			return local, true
 		}
 	}
-	recorded := filepath.Clean(c.Spilled)
 	if filepath.IsAbs(recorded) && filepath.Base(filepath.Dir(recorded)) == "tool-results" && isRegular(recorded) {
 		return recorded, true
 	}
 	return "", false
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // isRegular reports whether path is a regular file, not following a link.
@@ -1004,7 +1208,17 @@ func (s *Session) Duration() time.Duration { return s.LastAt.Sub(s.FirstAt) }
 // injectedPrefixes mark text blocks the IDE or Claude Code added to a human
 // prompt (open file, selection, system reminders). They stay in the record but
 // are left out of the prompt's display text.
-var injectedPrefixes = []string{"<ide_opened_file>", "<ide_selection>", "<system-reminder>", "<ide_diagnostics>"}
+var injectedPrefixes = []string{
+	"<ide_opened_file>",
+	"<ide_selection>",
+	"<system-reminder>",
+	"<ide_diagnostics>",
+	"<ADDITIONAL_METADATA>",
+	"<USER_SETTINGS_CHANGE>",
+	"<CONTEXT_SUMMARY>",
+	"<EPHEMERAL_MESSAGE>",
+	"<BROWSER_HOST_FACTS>",
+}
 
 func isInjected(text string) bool {
 	t := strings.TrimSpace(text)

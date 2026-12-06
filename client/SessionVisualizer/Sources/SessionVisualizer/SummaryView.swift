@@ -97,6 +97,7 @@ private struct SummaryHead: View {
 
     private var when: some View {
         HStack(spacing: 8) {
+            HarnessBadge(harness: session.harness)
             if store.isLive(session.id) {
                 Circle().fill(palette.ok).frame(width: 7, height: 7)
                 Text("Live")
@@ -210,11 +211,40 @@ private struct SizeCard: View {
         rows.append(("Output", Format.tokens(stats.usage.outputTokens) + " tokens"))
         rows.append(("Wall", stats.duration))
         if let inTurns = stats.inTurns { rows.append(("In turns", inTurns)) }
-        rows.append(("Cost", stats.claudeCodeCostUsd.map { Format.money($0) + " · Claude Code's figure" } ?? "not recorded"))
+        rows.append(contentsOf: SessionValue.summaryRows(stats))
         if let actions = stats.rewoundActions, actions > 0 {
             rows.append(("Rewound", "\(stats.rewoundTurns ?? 0) turns · \(actions) actions, included above"))
         }
         return rows
+    }
+}
+
+/// Formats API-equivalent value, prompt-cache savings, and Claude Code's own cost figure.
+nonisolated enum SessionValue {
+    static func summaryRows(_ stats: SessionSummary) -> [(String, String)] {
+        if let api = stats.costUsd {
+            var rows: [(String, String)] = []
+            if let cc = stats.claudeCodeCostUsd, abs(api - cc) >= 0.01 {
+                rows.append(("API-equivalent", "\(Format.money(api)) · Claude Code \(Format.money(cc))"))
+            } else {
+                rows.append(("API-equivalent", Format.money(api)))
+            }
+            if let saved = stats.cacheSavedUsd, saved >= 0.01 {
+                rows.append(("Saved by cache", Format.money(saved)))
+            }
+            return rows
+        }
+        if let unknown = stats.unknownCostModels, !unknown.isEmpty {
+            let models = unknown.joined(separator: ", ")
+            if let cc = stats.claudeCodeCostUsd {
+                return [("API-equivalent", "unknown (\(models)) · Claude Code \(Format.money(cc))")]
+            }
+            return [("API-equivalent", "unknown (\(models))")]
+        }
+        if let cc = stats.claudeCodeCostUsd {
+            return [("Cost", Format.money(cc) + " · Claude Code's figure")]
+        }
+        return [("API-equivalent", "not recorded")]
     }
 }
 
@@ -508,12 +538,13 @@ private struct HowCard: View {
     }
 
     private var rows: [(String, String)] {
-        let entry: String = model.map { $0.doc.entrypoints.isEmpty ? "—" : $0.doc.entrypoints.joined(separator: ", ") } ?? "…"
+        let isAG = (stats.harness ?? model?.doc.harness) == "antigravity"
+        let entry: String = model.map { $0.doc.entrypoints.isEmpty ? (isAG ? "Antigravity" : "—") : $0.doc.entrypoints.joined(separator: ", ") } ?? "…"
         let versions = stats.claudeCodeVersions ?? []
         let blocks = stats.injectedBlocks ?? 0, attachments = stats.attachments ?? 0
         return [
             ("Entry", entry),
-            ("Claude Code", versions.isEmpty ? "—" : versions.joined(separator: ", ")),
+            (isAG ? "Antigravity" : "Claude Code", versions.isEmpty ? "—" : versions.joined(separator: ", ")),
             ("Branch", stats.gitBranch ?? "—"),
             ("Forks", stats.branches > 0 ? "\(stats.branches) branch point\(stats.branches == 1 ? "" : "s") in the transcript" : "none"),
             ("Injected", "\(blocks) context block\(blocks == 1 ? "" : "s") · \(attachments) attachment\(attachments == 1 ? "" : "s")"),

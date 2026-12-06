@@ -25,6 +25,9 @@ func Dir() (string, error) {
 // DBPath is the index database inside a skit home.
 func DBPath(dir string) string { return filepath.Join(dir, "skit.sqlite") }
 
+// PricingPath is the user-editable pricing table inside a skit home (ADR 0003).
+func PricingPath(dir string) string { return filepath.Join(dir, "pricing.json") }
+
 // ArchiveDir is where raw transcripts are kept inside a skit home.
 func ArchiveDir(dir string) string { return filepath.Join(dir, "archive") }
 

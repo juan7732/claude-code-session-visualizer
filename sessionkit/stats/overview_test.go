@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/transcript"
 )
 
 // TestSummaryCarriesWhatOverviewAddsUp: activity by hour, actions per prompt
@@ -73,6 +75,47 @@ func TestOverallAddsSessionsUp(t *testing.T) {
 	west := Overall([]Summary{a}, ny)
 	if len(west.Days) != 1 || west.Days[0].Day != "2026-11-07" || west.Days[0].Actions != 10 || west.Timezone != "America/New_York" {
 		t.Fatalf("days in New York = %+v", west.Days)
+	}
+}
+
+func TestComputeIncludesRewoundAndRejectsUnknownModel(t *testing.T) {
+	// Rewound branch tokens were spent and must be in CostUSD; synthetic actions add $0.
+	rewoundJSONL := `{"type":"user","uuid":"u0","turnOrigin":"human","timestamp":"2026-11-08T01:00:00Z","message":{"role":"user","content":"start"}}
+{"type":"assistant","uuid":"a0","parentUuid":"u0","requestId":"r0","timestamp":"2026-11-08T01:00:01Z","message":{"model":"claude-sonnet-4-5","content":[{"type":"text","text":"ready"}],"usage":{"input_tokens":100000,"output_tokens":10000}}}
+{"type":"user","uuid":"u1","parentUuid":"a0","turnOrigin":"human","timestamp":"2026-11-08T01:00:02Z","message":{"role":"user","content":"try A"}}
+{"type":"assistant","uuid":"a1","parentUuid":"u1","requestId":"r1","timestamp":"2026-11-08T01:00:03Z","message":{"model":"claude-sonnet-4-5","content":[{"type":"text","text":"branch A"}],"usage":{"input_tokens":100000,"output_tokens":10000}}}
+{"type":"user","uuid":"u2","parentUuid":"a0","turnOrigin":"human","timestamp":"2026-11-08T01:00:04Z","message":{"role":"user","content":"try B"}}
+{"type":"assistant","uuid":"a2","parentUuid":"u2","requestId":"r2","timestamp":"2026-11-08T01:00:05Z","message":{"model":"claude-sonnet-4-5","content":[{"type":"text","text":"branch B"}],"usage":{"input_tokens":100000,"output_tokens":10000}}}
+{"type":"assistant","uuid":"a3","parentUuid":"a2","timestamp":"2026-11-08T01:00:06Z","message":{"model":"<synthetic>","content":[{"type":"text","text":"note"}],"usage":{"input_tokens":0,"output_tokens":0}}}
+{"type":"last-prompt","leafUuid":"a3"}
+`
+	s, err := transcript.Parse(strings.NewReader(rewoundJSONL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := Compute(s, "p", Options{})
+	if sum.RewoundActions != 1 {
+		t.Fatalf("rewound actions = %d, want 1", sum.RewoundActions)
+	}
+	// Each real action: 100k * $3 + 10k * $15 = $0.30 + $0.15 = $0.45. Three actions (a0 + rewound a1 + a2) = $1.35.
+	if sum.CostUSD == nil || !near(*sum.CostUSD, 1.35) {
+		t.Fatalf("CostUSD = %v, want 1.35 (rewound branch included)", sum.CostUSD)
+	}
+
+	// Any unknown real model makes the whole session's CostUSD nil (Tenet 4).
+	unknownJSONL := rewoundJSONL + `{"type":"assistant","uuid":"a4","parentUuid":"a3","requestId":"r3","timestamp":"2026-11-08T01:00:07Z","message":{"model":"mystery-9","content":[{"type":"text","text":"?"}],"usage":{"input_tokens":10,"output_tokens":10}}}` + "\n"
+	s2, err := transcript.Parse(strings.NewReader(unknownJSONL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum2 := Compute(s2, "p", Options{})
+	if sum2.CostUSD != nil || sum2.CacheSavedUSD != nil || len(sum2.UnknownCostModels) != 1 || sum2.UnknownCostModels[0] != "mystery-9" {
+		t.Fatalf("unknown model summary: cost=%v saved=%v unknown=%v", sum2.CostUSD, sum2.CacheSavedUSD, sum2.UnknownCostModels)
+	}
+
+	o := Overall([]Summary{sum, sum2}, time.UTC)
+	if o.Totals.APICostUSD == nil || !near(*o.Totals.APICostUSD, 1.35) || o.Totals.PricedSessions != 1 || o.Totals.UnknownCostSessions != 1 {
+		t.Fatalf("overview pricing totals = %+v", o.Totals)
 	}
 }
 

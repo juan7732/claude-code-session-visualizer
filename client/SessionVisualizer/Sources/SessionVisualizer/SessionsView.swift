@@ -24,7 +24,7 @@ struct SessionsView: View {
                     }
                 }
                 if rows.isEmpty {
-                    Text(store.sessions.isEmpty ? "No sessions yet. Start Claude Code in any directory and it will appear here." : "No session matches this filter.")
+                    Text(store.sessions.isEmpty ? "No sessions yet. Start Claude Code or Antigravity in any directory and it will appear here." : "No session matches this filter.")
                         .foregroundStyle(palette.muted).padding(.vertical, 24).padding(.horizontal, 12)
                 }
                 Text(footline(rows.count, projects.count))
@@ -36,6 +36,9 @@ struct SessionsView: View {
             .frame(maxWidth: .infinity)
         }
         .background(palette.bg)
+        .task {
+            if store.now == nil { await store.loadNow() }
+        }
     }
 
     private var hello: some View {
@@ -73,7 +76,22 @@ struct SessionsView: View {
     }
 
     private func chips(_ projects: [(cwd: String, count: Int)]) -> some View {
-        HStack(alignment: .center, spacing: 6) {
+        @Bindable var window = window
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
+                HarnessFilterBar(selection: $window.filterHarness)
+                Spacer(minLength: 12)
+                Menu {
+                    Picker("Order", selection: $sort) {
+                        ForEach(SessionSort.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.inline).labelsHidden()
+                } label: {
+                    Text(sort.label).font(.system(size: 11)).foregroundStyle(palette.muted)
+                }
+                .menuStyle(.borderlessButton).fixedSize()
+                .help("Order of the list")
+            }
             FlowLayout(spacing: 6) {
                 Chip(title: "All projects", on: window.filterProject == nil) { window.filterProject = nil }
                 ForEach(projects, id: \.cwd) { project in
@@ -88,24 +106,15 @@ struct SessionsView: View {
                     }
                 }
             }
-            Spacer(minLength: 12)
-            Menu {
-                Picker("Order", selection: $sort) {
-                    ForEach(SessionSort.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.inline).labelsHidden()
-            } label: {
-                Text(sort.label).font(.system(size: 11)).foregroundStyle(palette.muted)
-            }
-            .menuStyle(.borderlessButton).fixedSize()
-            .help("Order of the list")
         }
         .padding(.top, 6).padding(.bottom, 10)
     }
 
     private func footline(_ count: Int, _ projects: Int) -> String {
         let sessions = count == 1 ? "1 session" : "\(count) sessions"
-        return window.filterProject == nil && window.filterTag == nil ? "\(sessions) in \(projects) project\(projects == 1 ? "" : "s")" : sessions
+        return window.filterProject == nil && window.filterTag == nil && window.filterHarness == .all
+            ? "\(sessions) in \(projects) project\(projects == 1 ? "" : "s")"
+            : sessions
     }
 }
 
@@ -153,6 +162,7 @@ private struct SessionRow: View {
                     .buttonStyle(.plain)
                     .help(note.pinned ? "Unpin" : "Pin")
                     Text(session.title).font(.system(size: 13.5, weight: .medium)).lineLimit(1)
+                    HarnessBadge(harness: session.harness, compact: true)
                 }
                 HStack(spacing: 6) {
                     if store.isLive(session.id) {
@@ -206,7 +216,11 @@ private struct SessionRow: View {
 
     private var size: String {
         var parts = [session.duration, "\(session.turns) turn\(session.turns == 1 ? "" : "s")", "\(session.requests) actions", Format.tokens(session.usage.outputTokens) + " out"]
-        if let cost = session.claudeCodeCostUsd { parts.append(Format.money(cost)) }
+        if let cost = session.costUsd {
+            parts.append(Format.money(cost) + " API-eq.")
+        } else if (session.unknownCostModels ?? []).isEmpty, let cost = session.claudeCodeCostUsd {
+            parts.append(Format.money(cost))
+        }
         return parts.joined(separator: " · ")
     }
 }

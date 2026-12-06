@@ -83,14 +83,21 @@ Try it:  curl --unix-socket ~/.sessionkit/skit.sock http://skit/v0/status`,
 			// The agent's log only ever grows; keep it under its cap.
 			go service.KeepLogCapped(ctx, a.Home, logger.Printf)
 			if !noWatch {
-				if dir, err := catalog.Dir(); err == nil {
+				if dir, agDir, _, err := catalog.Dirs(); err == nil {
 					go func() {
 						if err := s.Watch(ctx, filepath.Join(dir, "projects"), settle); err != nil {
 							logger.Printf("watch stopped: %v", err)
 						}
 					}()
-					go s.SweepEvery(ctx, time.Hour)
+					if agDir != "" {
+						go func() {
+							if err := s.WatchAntigravity(ctx, agDir, settle); err != nil {
+								logger.Printf("watch-antigravity stopped: %v", err)
+							}
+						}()
+					}
 				}
+				go s.SweepEvery(ctx, time.Hour)
 			}
 			if embedEvery > 0 {
 				go s.EmbedEvery(ctx, embedEvery)

@@ -46,6 +46,7 @@ struct RootView: View {
         .task {
             if let initialSession, window.page == .sessions { window.page = .session(initialSession) }
             if let initialPage { window.page = initialPage }
+            if initialSession == nil, initialPage == nil, let pending = store.consumePendingMainPage() { window.page = pending }
             if let initialView { window.sessionView = initialView }
             if store.engine != .ready { await store.connect() }
             await Exercise.run(window, store)

@@ -10,6 +10,7 @@ import (
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/archive"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/catalog"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/home"
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/pricing"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/service"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/store"
 )
@@ -21,6 +22,8 @@ type doctorReport struct {
 	Archiver archiverReport `json:"archiver"`
 	// Meaning says whether search by meaning can run and what it covers.
 	Meaning meaningReport `json:"meaning"`
+	// Pricing describes ~/.sessionkit/pricing.json (ADR 0003).
+	Pricing pricing.Status `json:"pricing"`
 }
 
 type archiverReport struct {
@@ -77,14 +80,17 @@ how much of the indexed text has vectors ('skit embed').`,
 			}
 			ar := inspectArchiver(rep)
 			var meaning meaningReport
+			var pr pricing.Status
 			if dir, err := home.Dir(); err == nil {
 				meaning = inspectMeaning(dir)
+				pr = pricing.Inspect(home.PricingPath(dir))
 			}
 			if jsonWanted(cmd) {
-				return writeJSON(cmd.OutOrStdout(), doctorReport{Report: rep, Archiver: ar, Meaning: meaning})
+				return writeJSON(cmd.OutOrStdout(), doctorReport{Report: rep, Archiver: ar, Meaning: meaning, Pricing: pr})
 			}
 			printDoctor(cmd.OutOrStdout(), rep)
-			if rep.Exists {
+			if rep.Exists || rep.AntigravityExists {
+				printPricing(cmd.OutOrStdout(), pr)
 				printArchiver(cmd.OutOrStdout(), ar)
 				printMeaning(cmd.OutOrStdout(), meaning)
 			}
@@ -97,14 +103,27 @@ func printDoctor(w io.Writer, r *catalog.Report) {
 	fmt.Fprintf(w, "Claude Code data   %s", r.ClaudeDir)
 	if !r.Exists {
 		fmt.Fprintln(w, "  (not found)")
+	} else {
+		fmt.Fprintln(w)
+	}
+	if r.AntigravityDir != "" {
+		fmt.Fprintf(w, "Antigravity data   %s", r.AntigravityDir)
+		if !r.AntigravityExists {
+			fmt.Fprintln(w, "  (not found)")
+		} else {
+			fmt.Fprintf(w, "  (%d conversations on disk)\n", r.AntigravitySessions)
+		}
+	}
+	if !r.Exists && !r.AntigravityExists {
 		for _, warn := range r.Warnings {
 			fmt.Fprintln(w, "warning:", warn)
 		}
 		return
 	}
-	fmt.Fprintln(w)
-	fmt.Fprintf(w, "Retention          cleanupPeriodDays = %d (%s): transcripts older than this are deleted when Claude Code starts\n",
-		r.Retention.CleanupPeriodDays, r.Retention.Source)
+	if r.Exists {
+		fmt.Fprintf(w, "Retention          cleanupPeriodDays = %d (%s): transcripts older than this are deleted when Claude Code starts\n",
+			r.Retention.CleanupPeriodDays, r.Retention.Source)
+	}
 	fmt.Fprintf(w, "Sessions           %d in %d projects (%d orphaned, %d superseded), %d subagent transcripts, %s on disk\n",
 		r.Totals.Sessions, len(r.Projects), r.Totals.Orphaned, r.Totals.Superseded, r.Totals.Subagents, humanBytes(r.Totals.Bytes))
 	fmt.Fprintf(w, "Live sessions      %d\n", len(r.Live))
@@ -133,6 +152,20 @@ func printDoctor(w io.Writer, r *catalog.Report) {
 	}
 	for _, warn := range r.Warnings {
 		fmt.Fprintln(w, "warning:", warn)
+	}
+}
+
+func printPricing(w io.Writer, p pricing.Status) {
+	if p.Path == "" {
+		return
+	}
+	switch {
+	case p.Warning != "":
+		fmt.Fprintf(w, "Pricing            %s  (%s)\n", p.Path, p.Warning)
+	case p.Exists:
+		fmt.Fprintf(w, "Pricing            %s  (%d model rules)\n", p.Path, p.Rules)
+	default:
+		fmt.Fprintf(w, "Pricing            %s  (starter: %d model rules; written on first archive or list)\n", p.Path, p.Rules)
 	}
 }
 

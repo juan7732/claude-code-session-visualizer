@@ -42,6 +42,8 @@ public struct NowReport: Codable, Sendable, Equatable {
 
     public struct Session: Codable, Sendable, Equatable, Identifiable {
         public var id: String
+        /// "claude" or "antigravity".
+        public var harness: String?
         /// The slug Claude Code files the session under; empty for a process with no transcript yet.
         public var project: String?
         /// Where the session started; `workDir` is where its last record was written from.
@@ -60,6 +62,8 @@ public struct NowReport: Codable, Sendable, Equatable {
         public var since: Date
         /// Claude Code's word for what a blocked session waits for.
         public var waitingFor: String?
+        /// Latest `update_focus` phrase reported by an active Antigravity turn.
+        public var focus: String?
         /// The calls running now, oldest first.
         @EmptyWhenNull public var tools: [Tool]
         /// The call that came back last: what the model is looking at while it works.
@@ -79,7 +83,7 @@ public struct NowReport: Codable, Sendable, Equatable {
         public var bytes: Int?
 
         enum CodingKeys: String, CodingKey {
-            case id, project, cwd, title, running, name, entrypoint, pid, state, since, tools, said, model, cache, host, bytes
+            case id, harness, project, cwd, title, running, name, entrypoint, pid, state, since, focus, tools, said, model, cache, host, bytes
             case workDir = "work_dir"
             case lastTool = "last_tool"
             case maybeWaitingForPermission = "maybe_waiting_for_permission"
@@ -128,6 +132,8 @@ public struct NowReport: Codable, Sendable, Equatable {
 
     /// The prompt cache as the session's last request left it.
     public struct Cache: Codable, Sendable, Equatable {
+        /// True for Gemini's server-side implicit cache (no write surcharge, soft ~1h window).
+        public var implicit: Bool?
         public var readTokens: Int
         public var writtenTokens: Int
         public var uncachedTokens: Int
@@ -143,6 +149,7 @@ public struct NowReport: Codable, Sendable, Equatable {
         public var secondsLeft: Int
 
         enum CodingKeys: String, CodingKey {
+            case implicit
             case readTokens = "read_tokens"
             case writtenTokens = "written_tokens"
             case uncachedTokens = "uncached_tokens"

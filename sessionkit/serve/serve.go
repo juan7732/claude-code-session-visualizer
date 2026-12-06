@@ -151,14 +151,16 @@ func (s *Server) Handler() http.Handler {
 
 // Status is GET /v0/status.
 type Status struct {
-	Version   string                `json:"version"`
-	Uptime    string                `json:"uptime"`
-	ClaudeDir string                `json:"claude_dir"`
-	SkitHome  string                `json:"skit_home"`
-	Index     IndexCounts           `json:"index"`
-	Live      []catalog.LiveSession `json:"live"`
-	Sessions  int                   `json:"sessions_on_disk"`
-	Cached    int                   `json:"cached_sessions"` // parsed sessions held in memory
+	Version             string                `json:"version"`
+	Uptime              string                `json:"uptime"`
+	ClaudeDir           string                `json:"claude_dir"`
+	AntigravityDir      string                `json:"antigravity_dir,omitempty"`
+	SkitHome            string                `json:"skit_home"`
+	Index               IndexCounts           `json:"index"`
+	Live                []catalog.LiveSession `json:"live"`
+	Sessions            int                   `json:"sessions_on_disk"`
+	AntigravitySessions int                   `json:"antigravity_sessions_on_disk"`
+	Cached              int                   `json:"cached_sessions"` // parsed sessions held in memory
 	// Vectors says how much of the indexed text can be searched by meaning
 	// and when it was last brought up to date.
 	Vectors store.VectorCounts `json:"vectors"`
@@ -178,11 +180,11 @@ func (s *Server) routes(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version": s.Version,
 		"routes": []string{
-			"GET /v0/status", "GET /v0/sessions?project=&limit=", "GET /v0/now?minutes=", "GET /v0/overview?project=&slug=", "GET /v0/file?path=&session=&text=0", "GET /v0/sessions/{id}", "GET /v0/sessions/{id}/stats",
+			"GET /v0/status", "GET /v0/sessions?project=&limit=&harness=", "GET /v0/now?minutes=&harness=", "GET /v0/overview?project=&slug=&harness=", "GET /v0/file?path=&session=&text=0", "GET /v0/sessions/{id}", "GET /v0/sessions/{id}/stats",
 			"GET /v0/sessions/{id}/turns/{n}", "GET /v0/sessions/{id}/actions/{n}?agent=", "GET /v0/sessions/{id}/actions/{n}/context?full=1", "GET /v0/sessions/{id}/compactions/{n}?full=1",
 			"GET /v0/sessions/{id}/relations", "GET /v0/sessions/{id}/time?top=", "GET /v0/sessions/{id}/export?format=markdown&turn=&thinking=", "GET /v0/sessions/{id}/images", "GET /v0/sessions/{id}/images/{n}",
 			"GET /v0/sessions/{id}/annotations", "PATCH /v0/sessions/{id}/annotations", "GET /v0/annotations", "GET /v0/claude?root=", "GET /v0/primitives?kind=&name=&days=&unused=1&root=",
-			"GET /v0/search?q=&mode=&limit=&project=&session=&kind=&tools=&prefix=&all=&min_cosine=&min_z=", "POST /v0/archive", "GET /v0/archive/verify?id=",
+			"GET /v0/search?q=&mode=&limit=&harness=&project=&session=&kind=&tools=&prefix=&all=&min_cosine=&min_z=", "POST /v0/archive", "GET /v0/archive/verify?id=",
 		},
 	})
 }
@@ -203,19 +205,27 @@ func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
 		live = []catalog.LiveSession{}
 	}
 	vc, _ := s.Archive.Store.VectorCounts()
-	writeJSON(w, http.StatusOK, Status{Version: s.Version, Uptime: stats.FormatDuration(time.Since(s.started)), ClaudeDir: rep.ClaudeDir,
-		SkitHome: s.Archive.Home, Index: IndexCounts(c), Live: live, Sessions: rep.Totals.Sessions, Cached: s.Archive.CachedSessions(),
-		Vectors: vc, VectorsHeld: s.vectors.Held()})
+	writeJSON(w, http.StatusOK, Status{
+		Version: s.Version, Uptime: stats.FormatDuration(time.Since(s.started)),
+		ClaudeDir: rep.ClaudeDir, AntigravityDir: rep.AntigravityDir, SkitHome: s.Archive.Home,
+		Index: IndexCounts(c), Live: live, Sessions: rep.Totals.Sessions, AntigravitySessions: rep.AntigravitySessions,
+		Cached: s.Archive.CachedSessions(), Vectors: vc, VectorsHeld: s.vectors.Held(),
+	})
 }
 
 func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
+	harness := r.URL.Query().Get("harness")
+	if !archive.ValidHarness(harness) {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown harness %q (one of: claude, antigravity)", harness))
+		return
+	}
 	rep, err := s.Inspect()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	rows, err := s.Archive.List(rep, r.URL.Query().Get("project"), true, limit, func(err error) { s.Logf("list: %v", err) })
+	rows, err := s.Archive.ListWithHarness(rep, r.URL.Query().Get("project"), harness, true, limit, func(err error) { s.Logf("list: %v", err) })
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -226,7 +236,12 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 // now says what the sessions at work are doing: `skit now`. It is asked every
 // few seconds while a client shows it, and reads only what changed.
 func (s *Server) now(w http.ResponseWriter, r *http.Request) {
-	opt := now.Options{Known: s.Archive.Known}
+	harness := r.URL.Query().Get("harness")
+	if !archive.ValidHarness(harness) {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown harness %q (one of: claude, antigravity)", harness))
+		return
+	}
+	opt := now.Options{Known: s.Archive.Known, Harness: harness}
 	if m := r.URL.Query().Get("minutes"); m != "" {
 		minutes, err := strconv.Atoi(m)
 		if err != nil || minutes <= 0 {
@@ -250,12 +265,17 @@ func (s *Server) now(w http.ResponseWriter, r *http.Request) {
 
 // overview adds every session up: `skit overview`.
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
+	harness := r.URL.Query().Get("harness")
+	if !archive.ValidHarness(harness) {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown harness %q (one of: claude, antigravity)", harness))
+		return
+	}
 	rep, err := s.Inspect()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	rows, err := s.Archive.List(rep, r.URL.Query().Get("project"), true, 0, func(err error) { s.Logf("overview: %v", err) })
+	rows, err := s.Archive.ListWithHarness(rep, r.URL.Query().Get("project"), harness, true, 0, func(err error) { s.Logf("overview: %v", err) })
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -340,7 +360,7 @@ func (s *Server) sessionStats(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, stats.Compute(res.Session, res.Project, stats.Options{Context: true}))
+	writeJSON(w, http.StatusOK, stats.Compute(res.Session, res.Project, stats.Options{Context: true, Pricing: res.Pricing}))
 }
 
 // ActionDoc is one action with its tool calls and their results.
@@ -632,7 +652,9 @@ func (s *Server) primitives(w http.ResponseWriter, r *http.Request) {
 			opt.Since = time.Now().AddDate(0, 0, -days)
 		}
 	}
-	out, err := primitives.Read(s.Archive.Store, primitives.Places{ClaudeDir: rep.ClaudeDir, Managed: s.ManagedDir, Dirs: q["root"]}, opt)
+	out, err := primitives.Read(s.Archive.Store, primitives.Places{
+		ClaudeDir: rep.ClaudeDir, GeminiConfigDir: rep.GeminiConfigDir, AntigravityDir: rep.AntigravityDir, Managed: s.ManagedDir, Dirs: q["root"],
+	}, opt)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -648,7 +670,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	on := func(name string) bool { return q.Get(name) == "1" || q.Get(name) == "true" }
-	opt := search.Options{Mode: q.Get("mode"), Limit: limit, Project: q.Get("project"), Session: q.Get("session"),
+	opt := search.Options{Mode: q.Get("mode"), Limit: limit, Harness: q.Get("harness"), Project: q.Get("project"), Session: q.Get("session"),
 		PrefixLast: on("prefix"), NoGate: on("all"), NoTools: q.Get("tools") == "0" || q.Get("tools") == "false"}
 	if k := q.Get("kind"); k != "" {
 		opt.Kinds = strings.Split(k, ",")
@@ -663,7 +685,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		// The request is fine; the index is not ready for it. `skit embed` is.
 		writeError(w, http.StatusConflict, err.Error()+": run `skit embed`")
 		return
-	case errors.Is(err, search.ErrEmptyQuery), errors.Is(err, search.ErrUnknownMode), errors.Is(err, search.ErrUnknownKind):
+	case errors.Is(err, search.ErrEmptyQuery), errors.Is(err, search.ErrUnknownMode), errors.Is(err, search.ErrUnknownKind), errors.Is(err, search.ErrUnknownHarness):
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	default:
@@ -758,6 +780,14 @@ func (s *Server) IngestPath(path string) (archive.Result, error) {
 	rep, err := s.Inspect()
 	if err != nil {
 		return archive.Result{}, err
+	}
+	abs, _ := filepath.Abs(path)
+	for _, cand := range rep.Sessions() {
+		for _, sub := range cand.File.SubagentFiles {
+			if sub.Path == abs || sub.Path == path {
+				return s.ingestKeepingMode(cand)
+			}
+		}
 	}
 	l, err := rep.Find(path)
 	if err != nil {

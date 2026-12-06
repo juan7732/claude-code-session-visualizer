@@ -8,12 +8,14 @@ import (
 	"sort"
 	"time"
 
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/pricing"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/transcript"
 )
 
 // Summary is the per-session report.
 type Summary struct {
 	ID        string    `json:"id"`
+	Harness   string    `json:"harness"`
 	Path      string    `json:"path,omitempty"`
 	Project   string    `json:"project,omitempty"`
 	Title     string    `json:"title"`
@@ -63,6 +65,13 @@ type Summary struct {
 	CompactionList []CompactionInfo    `json:"compaction_list,omitempty"`
 	PRLinks        []transcript.PRLink `json:"pr_links,omitempty"`
 
+	// CostUSD is skit's API-equivalent USD figure computed from pricing.json,
+	// when every real model in the session (parent, rewound branches, subagents)
+	// matches a pricing rule. Nil when the session has no actions or any model
+	// is unknown (listed in UnknownCostModels).
+	CostUSD           *float64 `json:"cost_usd,omitempty"`
+	CacheSavedUSD     *float64 `json:"cache_saved_usd,omitempty"`
+	UnknownCostModels []string `json:"unknown_cost_models,omitempty"`
 	// ClaudeCodeCostUSD is Claude Code's own figure from cost-state, when present.
 	ClaudeCodeCostUSD *float64 `json:"claude_code_cost_usd,omitempty"`
 	LinesAdded        int      `json:"lines_added,omitempty"`
@@ -137,13 +146,19 @@ type Options struct {
 	// Relations are the session's, when the caller already has them; Compute
 	// derives them otherwise (it needs the action spans for the time split).
 	Relations *transcript.Relations
+	// Pricing is the table used to compute API-equivalent USD; nil uses pricing.Starter().
+	Pricing *pricing.Table
 }
 
 // Compute summarises a session, rolling subagents into the totals.
 func Compute(s *transcript.Session, project string, opt Options) Summary {
 	t := s.Totals
+	harness := s.Harness
+	if harness == "" {
+		harness = transcript.HarnessClaude
+	}
 	sum := Summary{
-		ID: s.ID, Path: s.Path, Project: project, Title: s.DisplayTitle(), Slug: s.Slug, Cwd: s.Cwd, Cwds: s.Cwds,
+		ID: s.ID, Harness: harness, Path: s.Path, Project: project, Title: s.DisplayTitle(), Slug: s.Slug, Cwd: s.Cwd, Cwds: s.Cwds,
 		GitBranch: s.GitBranch, Versions: s.Versions, FirstAt: s.FirstAt, LastAt: s.LastAt,
 		Duration: FormatDuration(s.Duration()), Partial: s.Partial,
 		Prompts: t.Prompts, Turns: t.Turns, SystemTurns: t.SystemTurns, Requests: t.Requests, ToolCalls: t.ToolCalls, ToolErrors: t.ToolErrors,
@@ -216,6 +231,60 @@ func Compute(s *transcript.Session, project string, opt Options) Summary {
 			ci.Trigger, ci.PreTokens, ci.PostTokens = c.Metadata.Trigger, c.Metadata.PreTokens, c.Metadata.PostTokens
 		}
 		sum.CompactionList = append(sum.CompactionList, ci)
+	}
+	tb := opt.Pricing
+	if tb == nil {
+		tb = pricing.Starter()
+	}
+	var totalCost, totalSaved float64
+	var actionCount int
+	unknownSet := map[string]bool{}
+	priceActions := func(sess *transcript.Session) {
+		for _, a := range sess.Actions {
+			actionCount++
+			model := a.Model
+			if a.Synthetic {
+				model = transcript.SyntheticModel
+			}
+			if cost, saved, ok := tb.Compute(model, a.Usage.PricingTokens()); ok {
+				totalCost += cost
+				totalSaved += saved
+			} else if model != "" {
+				unknownSet[model] = true
+			} else {
+				unknownSet["<unspecified>"] = true
+			}
+		}
+		for _, c := range sess.Compactions {
+			if c.Usage == nil {
+				continue
+			}
+			actionCount++
+			if cost, saved, ok := tb.Compute(c.Model, c.Usage.PricingTokens()); ok {
+				totalCost += cost
+				totalSaved += saved
+			} else if c.Model != "" {
+				unknownSet[c.Model] = true
+			} else {
+				unknownSet["<unspecified>"] = true
+			}
+		}
+	}
+	priceActions(s)
+	for _, sa := range s.Subagents {
+		if sa.Session != nil {
+			priceActions(sa.Session)
+		}
+	}
+	if len(unknownSet) > 0 {
+		sum.UnknownCostModels = make([]string, 0, len(unknownSet))
+		for m := range unknownSet {
+			sum.UnknownCostModels = append(sum.UnknownCostModels, m)
+		}
+		sort.Strings(sum.UnknownCostModels)
+	} else if actionCount > 0 {
+		sum.CostUSD = &totalCost
+		sum.CacheSavedUSD = &totalSaved
 	}
 	if s.Cost != nil {
 		cost := s.Cost.TotalCostUSD

@@ -61,18 +61,6 @@ type PreservedPart struct {
 	Text   string `json:"text,omitempty"`
 }
 
-type compactMeta struct {
-	Trigger           string `json:"trigger"`
-	PreTokens         int    `json:"preTokens"`
-	PostTokens        int    `json:"postTokens"`
-	Cumulative        int    `json:"cumulativeDroppedTokens"`
-	DurationMs        int    `json:"durationMs"`
-	PreservedMessages struct {
-		UUIDs    []string `json:"uuids"`
-		AllUUIDs []string `json:"allUuids"`
-	} `json:"preservedMessages"`
-}
-
 var sectionRe = regexp.MustCompile(`(?m)^\s*(\d+)\.\s+([^\n:]+):?\s*$`)
 
 // CompactionOf explains compaction n. With full, the summary, preserved and
@@ -90,16 +78,18 @@ func (s *Session) CompactionOf(n int, full bool) (CompactionDetail, error) {
 			}
 		}
 	}
-	var meta compactMeta
-	if c.Boundary != nil {
+	var meta CompactMetadata
+	if c.Metadata != nil {
+		meta = *c.Metadata
+	} else if c.Boundary != nil {
 		var wrap struct {
-			M compactMeta `json:"compactMetadata"`
+			M CompactMetadata `json:"compactMetadata"`
 		}
 		if c.Boundary.Decode(&wrap) == nil {
 			meta = wrap.M
 		}
 	}
-	d.Trigger, d.DurationMs, d.PreTokens, d.PostTokens, d.CumulativeDropped = meta.Trigger, meta.DurationMs, meta.PreTokens, meta.PostTokens, meta.Cumulative
+	d.Trigger, d.DurationMs, d.PreTokens, d.PostTokens, d.CumulativeDropped = meta.Trigger, meta.DurationMs, meta.PreTokens, meta.PostTokens, meta.CumulativeDroppedTokens
 
 	// Actions around the boundary.
 	bIdx := recordIndex(s, c.Boundary)
@@ -124,12 +114,14 @@ func (s *Session) CompactionOf(n int, full bool) (CompactionDetail, error) {
 	}
 
 	// The summary.
-	if c.Summary != nil {
-		var sum struct {
-			Prompts []string `json:"summarizedTurnPromptUuids"`
+	if c.Summary != nil || c.SummaryTxt != "" {
+		if c.Summary != nil {
+			var sum struct {
+				Prompts []string `json:"summarizedTurnPromptUuids"`
+			}
+			_ = c.Summary.Decode(&sum)
+			d.SummarisedPrompts = len(sum.Prompts)
 		}
-		_ = c.Summary.Decode(&sum)
-		d.SummarisedPrompts = len(sum.Prompts)
 		txt := c.SummaryTxt
 		d.Summary = SummaryPart{Chars: len(txt), Sections: []SectionPart{}}
 		if full {
@@ -152,9 +144,12 @@ func (s *Session) CompactionOf(n int, full bool) (CompactionDetail, error) {
 			promptTurn[t.Prompt.UUID] = t.Index
 		}
 	}
-	uuids := meta.PreservedMessages.AllUUIDs
-	if len(uuids) == 0 {
-		uuids = meta.PreservedMessages.UUIDs
+	var uuids []string
+	if meta.PreservedMessages != nil {
+		uuids = meta.PreservedMessages.AllUUIDs
+		if len(uuids) == 0 {
+			uuids = meta.PreservedMessages.UUIDs
+		}
 	}
 	for _, u := range uuids {
 		r := s.byUUID[u]
@@ -193,21 +188,23 @@ func (s *Session) CompactionOf(n int, full bool) (CompactionDetail, error) {
 	if d.FirstActionAfter != nil {
 		end = recordIndex(s, s.Actions[*d.FirstActionAfter].Records[0])
 	}
-	for i := bIdx + 1; i < end; i++ {
-		r := s.Records[i]
-		if r.Type != "attachment" || r.Attachment == nil {
-			continue
-		}
-		txt := recordText(r)
-		p := AttachmentPart{Type: r.Attachment.Type, Role: r.RenderedRole, Chars: len(txt), Head: head(txt)}
-		if full {
-			p.Text = txt
-		}
-		d.Reinjected = append(d.Reinjected, p)
-		d.ReinjectedChars += len(txt)
-		if r.Attachment.Type == "compact_file_reference" || r.Attachment.Type == "file" {
-			if f := fileRef(r); f != "" {
-				d.FileRefs = append(d.FileRefs, f)
+	if bIdx >= 0 {
+		for i := bIdx + 1; i < end; i++ {
+			r := s.Records[i]
+			if r.Type != "attachment" || r.Attachment == nil {
+				continue
+			}
+			txt := recordText(r)
+			p := AttachmentPart{Type: r.Attachment.Type, Role: r.RenderedRole, Chars: len(txt), Head: head(txt)}
+			if full {
+				p.Text = txt
+			}
+			d.Reinjected = append(d.Reinjected, p)
+			d.ReinjectedChars += len(txt)
+			if r.Attachment.Type == "compact_file_reference" || r.Attachment.Type == "file" {
+				if f := fileRef(r); f != "" {
+					d.FileRefs = append(d.FileRefs, f)
+				}
 			}
 		}
 	}

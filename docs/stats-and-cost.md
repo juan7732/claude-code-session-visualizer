@@ -15,19 +15,23 @@ Largest session, summed once per request: input 5.8k, output 327k, cache creatio
 
 `input_tokens + cache_creation_input_tokens + cache_read_input_tokens` of a request ≈ the context size at that moment.
 Plot it per request and you get the context-window curve, with compaction as the vertical drop
-(`compactMetadata.preTokens → postTokens` confirms it). This is probably the single most useful chart for a session.
+(`compactMetadata.preTokens → postTokens`, served as `pre_tokens → post_tokens`, confirms it). This is probably the
+single most useful chart for a session.
 
 ## Claude Code's own totals: `cost-state`
 
 `totalCostUSD`,
 `modelUsage{model → inputTokens, outputTokens, thinkingTokens, cacheReadInputTokens, cacheCreationInputTokens, webSearchRequests, costUSD}`,
 `totalDuration`, `totalAPIDuration`, `totalAPIDurationWithoutRetries`, `totalToolDuration`, `totalLinesAdded`,
-`totalLinesRemoved`, `hasUnknownModelCost`. Written periodically (1 to 5 records per session seen); last one wins.
-Observed: $46.06 for the 18 MB session.
+`totalLinesRemoved`, `hasUnknownModelCost`. Written periodically (1 to 5 records per session seen); last one wins,
+decoded from Claude Code's `camelCase` and served in `snake_case` (`total_cost_usd`, `model_usage`, `total_duration`,
+`total_api_duration`, `total_api_duration_without_retries`, `total_tool_duration`, `total_lines_added`,
+`total_lines_removed`, `has_unknown_model_cost`). Observed: $46.06 for the 18 MB session.
 
-Use it as the reference number, and compute our own from usage × a pricing table so sessions without a `cost-state`
-record (crashes, older versions) still get a cost. Show both when they disagree. For subscription users the dollar
-figure is an API-equivalent, not a bill; label it that way.
+Keep it alongside `claude_code_cost_usd` as Claude Code's own figure, and compute skit's own `cost_usd` and
+`cache_saved_usd` from usage × `~/.sessionkit/pricing.json` so sessions without a `cost-state` record (crashes,
+subagents, Antigravity conversations) still get an exact API-equivalent figure. Show both when they disagree by at least
+`$0.01`. For subscription users the dollar figure is an API-equivalent, not a bill; label it that way.
 
 ## Subagents
 
@@ -42,13 +46,22 @@ action and a turn) and reports `rewound_turns`, `rewound_actions` and `rewound_u
 totals include them: the work was done and paid for. Detection is structural (a branch point's child the main chain did
 not take, `record-anatomy.md`) and has only been checked on synthetic transcripts so far.
 
-## Pricing
+## Pricing (`~/.sessionkit/pricing.json`)
 
-Not built yet (issue #1): today cost is Claude Code's own figure, or unknown. The decision stands as follows. Prices are
-not hard-coded. The user imports or configures a pricing table (model id → price per million input, output,
-cache-creation and cache-read tokens); skit ships a starter table the user can edit, and a session's cost is computed
-from it. When Claude Code's own `cost-state` exists, both numbers are shown. A pulled price source can come with the
-sync service later. See `decisions/0003-pricing-table.md`.
+Implemented in `sessionkit/pricing` (issue #1, `decisions/0003-pricing-table.md`):
+
+- On first archive/index open, skit writes a starter `~/.sessionkit/pricing.json` (mode `0600`) if the file does not
+  already exist, and never overwrites user edits. Zero network access.
+- Rules map an exact model ID or a `prefix*` pattern (longest prefix wins) to per-million-token USD rates
+  (`input_per_million`, `output_per_million`, `cache_write_5m_per_million`, `cache_write_1h_per_million`,
+  `cache_read_per_million`) covering Claude (`claude-fable-*`, `claude-opus-4*`, `claude-sonnet-4*`,
+  `claude-haiku-4-5*`, `claude-haiku-5*`) and Gemini (`gemini-4-carbon-*`, `gemini-4-neon-*`, `gemini-2.5-pro*`,
+  `gemini-2.5-flash*`).
+- `<synthetic>` messages cost `$0`. Any real model not matched by the table leaves `cost_usd` and `cache_saved_usd`
+  `nil` (unknown) and records the model in `unknown_cost_models` (Tenet 4: never estimate). Rewound branch tokens and
+  subagent requests were spent and are included in session totals.
+- `cache_saved_usd` reports what reading `cache_read_input_tokens` at the full `input_per_million` rate would have cost,
+  minus the discounted cache-read cost and any explicit 5m/1h cache-write surcharge.
 
 ## Other sources
 

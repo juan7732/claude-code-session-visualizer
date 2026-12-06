@@ -278,6 +278,30 @@ import Testing
         #expect(Exporter.fileName(for: "  /// ??? ", id: "36086585-e295") == "36086585.md")
         #expect(Exporter.fileName(for: "a/b: c", id: "x") == "a-b-c.md")
     }
+
+    @Test func sessionValueShowsAPIEquivalentCacheSavingsAndDisagreements() throws {
+        var row = try JSONDecoder.skit().decode(SessionSummary.self, from: Fixtures.data("stats.json"))
+        row.costUsd = 0.031
+        row.cacheSavedUsd = 0.103
+        row.claudeCodeCostUsd = 0.42
+        let disagreed = SessionValue.summaryRows(row)
+        #expect(disagreed.count == 2)
+        #expect(disagreed[0].0 == "API-equivalent" && disagreed[0].1 == "$0.03 · Claude Code $0.42")
+        #expect(disagreed[1].0 == "Saved by cache" && disagreed[1].1 == "$0.10")
+
+        // When both agree within a cent, Claude Code's duplicate number is omitted.
+        row.costUsd = 0.424
+        row.cacheSavedUsd = 0
+        let agreed = SessionValue.summaryRows(row)
+        #expect(agreed.count == 1 && agreed[0].0 == "API-equivalent" && agreed[0].1 == "$0.42")
+
+        // An unknown model never estimates; it names the unpriced model.
+        row.costUsd = nil
+        row.cacheSavedUsd = nil
+        row.unknownCostModels = ["mystery-llm"]
+        let unknown = SessionValue.summaryRows(row)
+        #expect(unknown.count == 1 && unknown[0].1 == "unknown (mystery-llm) · Claude Code $0.42")
+    }
 }
 
 /// The new routes through the store: a compaction's detail, a subagent's step, Markdown, search.

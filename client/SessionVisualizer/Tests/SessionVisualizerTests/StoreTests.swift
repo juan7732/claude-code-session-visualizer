@@ -116,7 +116,7 @@ nonisolated enum Fake {
 
     /// A fake that is never too old: it lists whatever this build of the client requires.
     static let routes = #"{"version":"t","routes":["# + SkitClient.requiredRoutes.map { "\"\($0)\"" }.joined(separator: ",") + "]}"
-    static let status = #"{"version":"t","uptime":"1s","claude_dir":"/c","skit_home":"/s","index":{"sessions":3,"archived":3,"segments":9,"bytes":10},"live":[{"pid":7,"sessionId":"bbb","cwd":"/Users/me/work/beta","name":"beta-1","status":"busy","version":"2"}],"sessions_on_disk":3,"cached_sessions":0}"#
+    static let status = #"{"version":"t","uptime":"1s","claude_dir":"/c","skit_home":"/s","index":{"sessions":3,"archived":3,"segments":9,"bytes":10},"live":[{"pid":7,"session_id":"bbb","cwd":"/Users/me/work/beta","name":"beta-1","status":"busy","version":"2"}],"sessions_on_disk":3,"cached_sessions":0}"#
 
     /// A stand-in for `skit serve` that remembers pins and tags like the real one.
     static func engine(path: String = StubServer.freshPath(), concurrent: Bool = false) throws -> StubServer {

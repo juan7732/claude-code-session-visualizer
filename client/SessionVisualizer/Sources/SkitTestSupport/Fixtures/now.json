@@ -4,6 +4,7 @@
   "sessions": [
     {
       "id": "bbbbbbbb-0000-0000-0000-000000000002",
+      "harness": "claude",
       "project": "-Users-me-work",
       "running": false,
       "state": "closed",
@@ -12,7 +13,56 @@
       "bytes": 139
     },
     {
+      "id": "eeeeeeee-0000-0000-0000-000000000005",
+      "harness": "antigravity",
+      "project": "-Users-me-work",
+      "cwd": "/Users/me/work",
+      "work_dir": "/Users/me/work",
+      "title": "Unified Antigravity fixture",
+      "running": true,
+      "entrypoint": "antigravity",
+      "pid": 4242,
+      "process_status": "running",
+      "state": "model",
+      "since": "2026-11-10T11:52:05Z",
+      "focus": "Verifying unified session archive",
+      "last_tool": {
+        "id": "step_8_call_1",
+        "name": "write_file",
+        "summary": "/fixture/home/.gemini/antigravity/brain/eeeeeeee-0000-0000-0000-000000000005/plan.md",
+        "since": "2026-11-10T11:52:04Z",
+        "ended_at": "2026-11-10T11:52:05Z"
+      },
+      "last_prompt": "Build unified archive support and verify tests.",
+      "last_at": "2026-11-10T11:52:05Z",
+      "model": "gemini-4-carbon-medium",
+      "cache": {
+        "implicit": true,
+        "read_tokens": 4000,
+        "written_tokens": 0,
+        "uncached_tokens": 1000,
+        "hit_ratio": 0.8,
+        "context_tokens": 5000,
+        "ttl_seconds": 3600,
+        "last_request_at": "2026-11-10T11:52:04Z",
+        "expires_at": "2026-11-10T12:52:04Z",
+        "seconds_left": 0
+      },
+      "host": {
+        "kind": "editor",
+        "app": "Antigravity",
+        "app_path": "/Applications/Antigravity.app",
+        "open": "/Users/me/work",
+        "folders": [
+          "/Users/me/work"
+        ],
+        "sure": true
+      },
+      "bytes": 3001
+    },
+    {
       "id": "dddddddd-0000-0000-0000-000000000004",
+      "harness": "claude",
       "project": "-Users-me-work",
       "cwd": "/fixture/home/proj",
       "work_dir": "/fixture/home/proj",
@@ -20,7 +70,7 @@
       "running": true,
       "name": "proj-2",
       "entrypoint": "cli",
-      "pid": 4242,
+      "pid": 4243,
       "process_status": "busy",
       "state": "model",
       "since": "2026-11-10T08:00:00Z",
@@ -54,6 +104,7 @@
     },
     {
       "id": "cccccccc-0000-0000-0000-000000000003",
+      "harness": "claude",
       "project": "-Users-me-work",
       "cwd": "/Users/me/work",
       "work_dir": "/Users/me/work",
@@ -61,7 +112,7 @@
       "running": true,
       "name": "work-1",
       "entrypoint": "claude-vscode",
-      "pid": 4243,
+      "pid": 4242,
       "process_status": "waiting",
       "state": "blocked",
       "since": "2026-11-10T08:41:00Z",
@@ -99,6 +150,7 @@
     },
     {
       "id": "aaaaaaaa-0000-0000-0000-000000000001",
+      "harness": "claude",
       "project": "-Users-me-work",
       "cwd": "/Users/xxxx/work",
       "work_dir": "/Users/xxxx/work/sub",

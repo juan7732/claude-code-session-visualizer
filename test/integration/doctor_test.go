@@ -38,13 +38,18 @@ func TestDoctor_JSONSeesSeededData(t *testing.T) {
 			Sessions int `json:"sessions"`
 		} `json:"totals"`
 		Live []struct {
-			PID int `json:"pid"`
+			PID       int    `json:"pid"`
+			SessionID string `json:"session_id"`
 		} `json:"live"`
+		Pricing struct {
+			Path  string `json:"path"`
+			Rules int    `json:"rules"`
+		} `json:"pricing"`
 	}
 	if err := json.Unmarshal([]byte(res.Stdout), &rep); err != nil {
 		t.Fatalf("not JSON: %v\n%s", err, res.Stdout)
 	}
-	if !rep.Exists || rep.Retention.Days != 365 || rep.Totals.Sessions != 1 || len(rep.Live) != 1 || rep.Live[0].PID != 7 {
+	if !rep.Exists || rep.Retention.Days != 365 || rep.Totals.Sessions != 1 || len(rep.Live) != 1 || rep.Live[0].PID != 7 || rep.Live[0].SessionID != "11111111-2222-3333-4444-555555555555" || rep.Pricing.Rules == 0 {
 		t.Fatalf("unexpected report: %+v", rep)
 	}
 }

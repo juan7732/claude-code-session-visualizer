@@ -14,13 +14,14 @@ import (
 )
 
 func newOverview() *cobra.Command {
-	var project string
+	var project, harness string
 	var days int
 	cmd := &cobra.Command{
 		Use:   "overview",
 		Short: "Every session added up: totals, by project, by day, tools, models, where the time went",
 		Long: `overview adds up what each session's summary holds: turns, actions, tool calls
-and failures, output tokens and Claude Code's cost figure; the same per project;
+and failures, output tokens, API-equivalent value and cache savings from
+~/.sessionkit/pricing.json, and Claude Code's cost figure; the same per project;
 what happened on each day (in this machine's time zone, with the sessions that
 were active); tool calls and failures by tool; actions by model; the prompt
 cache; and where the wall time went (as in skit time). It reads the index, not
@@ -39,7 +40,7 @@ the text.`,
 				return err
 			}
 			defer a.Close()
-			rows, err := a.List(rep, project, cacheWanted(cmd), 0, func(err error) { fmt.Fprintln(cmd.ErrOrStderr(), "skit:", err) })
+			rows, err := a.ListWithHarness(rep, project, harness, cacheWanted(cmd), 0, func(err error) { fmt.Fprintln(cmd.ErrOrStderr(), "skit:", err) })
 			if err != nil {
 				return err
 			}
@@ -52,6 +53,7 @@ the text.`,
 		},
 	}
 	cmd.Flags().StringVarP(&project, "project", "p", "", "only projects whose slug contains this text")
+	cmd.Flags().StringVar(&harness, "harness", "", "only sessions from this harness: claude or antigravity")
 	cmd.Flags().IntVar(&days, "days", 14, "how many of the latest active days to print (--json has them all)")
 	return cmd
 }
@@ -68,8 +70,19 @@ func printOverview(w io.Writer, o stats.Overview, days int) {
 	dur := func(s float64) string { return stats.FormatDuration(time.Duration(s * float64(time.Second))) }
 	t := o.Totals
 	fmt.Fprintf(w, "Sessions  %d in %d project%s\n", o.Sessions, len(o.Projects), plural(len(o.Projects)))
-	fmt.Fprintf(w, "Totals    turns %d (+%d system-started) · actions %d · tool calls %d (%d failed) · output %s · cost %s over %d session%s\n",
-		t.Turns, t.SystemTurns, t.Actions, t.ToolCalls, t.ToolErrors, stats.FormatTokens(t.OutputTokens), money(&t.CostUSD), t.CostSessions, plural(t.CostSessions))
+	fmt.Fprintf(w, "Totals    turns %d (+%d system-started) · actions %d · tool calls %d (%d failed) · output %s\n",
+		t.Turns, t.SystemTurns, t.Actions, t.ToolCalls, t.ToolErrors, stats.FormatTokens(t.OutputTokens))
+	fmt.Fprintf(w, "Value     API-equivalent %s over %d session%s", money(t.APICostUSD), t.PricedSessions, plural(t.PricedSessions))
+	if t.CacheSavedUSD != nil {
+		fmt.Fprintf(w, " (saved %s by cache)", money(t.CacheSavedUSD))
+	}
+	if t.UnknownCostSessions > 0 {
+		fmt.Fprintf(w, " · %d session%s with unknown model pricing", t.UnknownCostSessions, plural(t.UnknownCostSessions))
+	}
+	if t.CostSessions > 0 {
+		fmt.Fprintf(w, " · Claude Code %s over %d session%s", money(&t.CostUSD), t.CostSessions, plural(t.CostSessions))
+	}
+	fmt.Fprintln(w)
 	fmt.Fprintf(w, "Also      subagents %d · compactions %d · images %d · api errors %d · cache hit %.0f%% (%s read)\n",
 		t.Subagents, t.Compactions, t.Images, t.APIErrors, o.CacheHitRatio*100, stats.FormatTokens(o.CacheRead))
 

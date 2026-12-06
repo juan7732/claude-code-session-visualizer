@@ -25,10 +25,17 @@ enum Main {
 
 struct SessionVisualizerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var store = AppStore()
+    @State private var store: AppStore
+    @AppStorage(SettingsKey.nowMenuBar) private var nowMenuBar = true
+
+    init() {
+        let store = AppStore()
+        _store = State(initialValue: store)
+        AppDelegate.sharedStore = store
+    }
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: "main") {
             // A skit-visualizer:// link goes to a window that is already open, not to a new one.
             // Behind the first run until it has been seen: nothing connects, and no agent is installed, before that.
             Themed { Onboarded { RootView() } }.environment(store)
@@ -44,6 +51,20 @@ struct SessionVisualizerApp: App {
         }
         .defaultSize(width: 1280, height: 860)
 
+        MenuBarExtra(
+            isInserted: Snapshot.keepsNothing
+                ? .constant(false)
+                : Binding(
+                    get: { nowMenuBar },
+                    set: { if nowMenuBar != $0 { nowMenuBar = $0 } }
+                )
+        ) {
+            Themed { MenuBarNowView() }.environment(store)
+        } label: {
+            MenuBarNowLabel(store: store)
+        }
+        .menuBarExtraStyle(.window)
+
         Settings {
             SettingsView().environment(store).webLinksOnly()
         }
@@ -51,10 +72,18 @@ struct SessionVisualizerApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    static weak var sharedStore: AppStore?
     private let presenter = NotificationPresenter()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if CacheReminders.available { UNUserNotificationCenter.current().delegate = presenter }
+        if CacheReminders.available {
+            UNUserNotificationCenter.current().delegate = presenter
+            let seen = UserDefaults.standard.integer(forKey: SettingsKey.onboardingSeen) >= Onboarding.version
+            if seen && CacheReminders.remindByDefault() && !Snapshot.keepsNothing {
+                UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+            }
+        }
+        Self.sharedStore?.startMenuBarLoop()
         // Run straight from `swift run` there is no bundle, so say what kind of app this is.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()

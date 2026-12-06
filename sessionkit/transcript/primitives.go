@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -63,9 +64,12 @@ type PrimitiveOffer struct {
 }
 
 var (
-	commandName  = regexp.MustCompile(`<command-name>\s*/?([^<\s]+)\s*</command-name>`)
-	memoryNote   = regexp.MustCompile(`/projects/[^/]+/memory/[^/]+\.md$`)
-	notToolChars = regexp.MustCompile(`[^A-Za-z0-9_-]`)
+	commandName      = regexp.MustCompile(`<command-name>\s*/?([^<\s]+)\s*</command-name>`)
+	memoryNote       = regexp.MustCompile(`/projects/[^/]+/memory/[^/]+\.md$`)
+	skillMarkdownRe  = regexp.MustCompile(`(?:^|/)skills/([^/]+)/SKILL\.md$`)
+	agInstructionsRe = regexp.MustCompile(`(?:^|/)(?:GEMINI\.md|AGENTS\.md|\.agents/rules/[^/]+\.md)$`)
+	notToolChars     = regexp.MustCompile(`[^A-Za-z0-9_-]`)
+	lineNumPrefixRe  = regexp.MustCompile(`^\s*\d+:\s?`)
 )
 
 const skillBase = "Base directory for this skill:"
@@ -269,9 +273,13 @@ func (b *primBuilder) calls(s *Session, turn int) {
 		var in struct {
 			Skill        string `json:"skill"`
 			SubagentType string `json:"subagent_type"`
+			TypeName     string `json:"TypeName"`
 			FilePath     string `json:"file_path"`
+			Path         string `json:"path"`
+			CapPath      string `json:"Path"`
 		}
 		_ = json.Unmarshal(c.Input, &in)
+		readPath := firstNonEmpty(in.FilePath, in.CapPath, in.Path)
 		var u *PrimitiveUse
 		switch {
 		case c.Name == "Skill" && in.Skill != "":
@@ -279,16 +287,28 @@ func (b *primBuilder) calls(s *Session, turn int) {
 			if p := b.pathOfCall[c.ID]; p != "" {
 				u.Path = p
 			}
-		case c.Name == "Agent" || c.Name == "Task":
+		case (c.Name == "read_file" || c.Name == "Read") && skillMarkdownRe.MatchString(readPath):
+			m := skillMarkdownRe.FindStringSubmatch(readPath)
+			name := skillNameFromBody(c.ResultText(), m[1])
+			u = b.use(KindSkill, name, c.At, at)
+			u.Path = filepath.Dir(filepath.Clean(readPath))
+		case (c.Name == "read_file" || c.Name == "Read") && agInstructionsRe.MatchString(readPath):
+			u = b.use(KindInstructions, filepath.Clean(readPath), c.At, at)
+			u.Path = filepath.Clean(readPath)
+		case c.Name == "Agent" || c.Name == "Task" || c.Name == "invoke_subagent":
 			// DECISION: the type the subagent's own file records wins over the
-			// call's input; a call that names none started a general-purpose one,
-			// which is what Claude Code does with an Agent call without a type.
-			kind := in.SubagentType
-			if c.Subagent != nil && c.Subagent.Meta != nil && c.Subagent.Meta.AgentType != "" {
+			// call's input; a call that names none started a general-purpose (Claude)
+			// or self (Antigravity) subagent.
+			kind := firstNonEmpty(in.SubagentType, in.TypeName)
+			if c.Subagent != nil && c.Subagent.Meta != nil && c.Subagent.Meta.AgentType != "" && c.Subagent.Meta.AgentType != "subagent" {
 				kind = c.Subagent.Meta.AgentType
 			}
 			if kind == "" {
-				kind = "general-purpose"
+				if c.Name == "invoke_subagent" {
+					kind = "self"
+				} else {
+					kind = "general-purpose"
+				}
 			}
 			u = b.use(KindAgent, kind, c.At, at)
 			if sa := c.Subagent; sa != nil && sa.Session != nil {
@@ -297,11 +317,20 @@ func (b *primBuilder) calls(s *Session, turn int) {
 			} else if c.Paired && c.EndedAt.After(c.At) {
 				u.Seconds += c.EndedAt.Sub(c.At).Seconds()
 			}
-		case c.Name == "Read" && memoryNote.MatchString(in.FilePath):
-			u = b.use(KindMemory, in.FilePath, c.At, at)
+		case (c.Name == "Read" || c.Name == "read_file") && memoryNote.MatchString(readPath):
+			u = b.use(KindMemory, readPath, c.At, at)
 		case strings.HasPrefix(c.Name, "mcp__"):
 			parts := strings.SplitN(c.Name, "__", 3)
 			if len(parts) < 2 || parts[1] == "" {
+				continue
+			}
+			u = b.use(KindConnector, parts[1], c.At, at)
+			if c.Paired && c.EndedAt.After(c.At) {
+				u.Seconds += c.EndedAt.Sub(c.At).Seconds()
+			}
+		case strings.HasPrefix(c.Name, "mcp_"):
+			parts := strings.SplitN(c.Name, "_", 3)
+			if len(parts) < 3 || parts[1] == "" {
 				continue
 			}
 			u = b.use(KindConnector, parts[1], c.At, at)
@@ -457,4 +486,42 @@ func firstText(blocks Blocks) string {
 		}
 	}
 	return ""
+}
+
+func skillNameFromBody(body, fallback string) string {
+	if body == "" {
+		return fallback
+	}
+	inFM := false
+	for i, raw := range strings.Split(body, "\n") {
+		if i > 40 {
+			break
+		}
+		line := strings.TrimRight(raw, "\r")
+		if strings.HasPrefix(line, "Showing lines ") {
+			continue
+		}
+		line = lineNumPrefixRe.ReplaceAllString(line, "")
+		trimmed := strings.TrimSpace(line)
+		if !inFM {
+			if trimmed == "" {
+				continue
+			}
+			if trimmed == "---" {
+				inFM = true
+				continue
+			}
+			return fallback
+		}
+		if trimmed == "---" {
+			break
+		}
+		if k, v, ok := strings.Cut(trimmed, ":"); ok && strings.TrimSpace(k) == "name" {
+			v = strings.Trim(strings.TrimSpace(v), `"'`)
+			if v != "" {
+				return v
+			}
+		}
+	}
+	return fallback
 }

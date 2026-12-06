@@ -1,17 +1,19 @@
 # SessionVisualizer
 
-A native Mac app that keeps every Claude Code session and shows what happened in it.
+A native Mac app that keeps every Claude Code and Antigravity session and shows what happened in it.
 
 ![One session's Summary: what it was about, where it ended, the files it wrote, a failed call, context and cost](docs/launch/screenshots/summary.png)
 
-Claude Code writes a transcript of every session and, by default, deletes it after 30 days. SessionVisualizer keeps a
-lossless copy on your Mac and turns each session into something you can read: a summary, the transcript, a canvas of how
-the work branched, a timeline of where the time went, and the files it touched. It searches across all of them, by words
-or by meaning, and shows what every running session is doing right now.
+Claude Code and Antigravity write a transcript of every session — and Claude Code, by default, deletes transcripts after
+30 days. SessionVisualizer keeps a lossless copy on your Mac and turns each session from either harness into something
+you can read: a summary, the transcript, a canvas of how the work branched, a timeline of where the time went, and the
+files it touched. It merges sessions from the same workspace under one project, searches across all of them by words or
+by meaning, and shows what every running session is doing right now.
 
-It comes with `skit`, the same engine as a command line tool, with `--json` on every command for scripts and agents.
+It comes with `skit`, the same engine as a command line tool, with `--json` on every command and `--harness` filtering
+for scripts and agents.
 
-Nothing leaves your machine. It is free and open source, and it is not made by or affiliated with Anthropic.
+Nothing leaves your machine. It is free and open source, and it is not made by or affiliated with Anthropic or Google.
 
 > **An early release.** Everything on this page works today, and the app is signed and notarised:
 > [install it with Homebrew](#install). It is not 1.0 yet, so things will still change. Apple silicon Macs only, macOS

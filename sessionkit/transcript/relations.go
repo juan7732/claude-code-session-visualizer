@@ -141,12 +141,13 @@ type Event struct {
 }
 
 var (
-	backgroundID = regexp.MustCompile(`(?i)running in background with ID:\s*([A-Za-z0-9_-]+)`)
+	backgroundID  = regexp.MustCompile(`(?i)(?:running in background with ID:\s*([A-Za-z0-9_-]+)|background task (?:ID:?\s*)?([A-Za-z0-9_-]+)|\.system_generated/tasks/(task-[A-Za-z0-9_-]+)\.log)`)
+	agSkillFileRe = regexp.MustCompile(`(?:^|/)skills/([^/]+)/SKILL\.md$`)
 	// DECISION: paths in shell commands are found by extension, not by parsing
 	// the shell. It misses extensionless files and can match a URL path; both
 	// are acceptable for "which files did this session work on".
 	pathInCommand = regexp.MustCompile(`(?:~/|\.{0,2}/)?(?:[\w.@-]+/)+[\w.@-]+\.(?:md|py|go|js|mjs|css|html|json|jsonl|toml|swift|sh|txt|yaml|yml|png|sql|ts|tsx|rs|c|h|plist|mod|sum|cfg)\b`)
-	noisePath     = regexp.MustCompile(`/tmp/|/\.claude/|node_modules|/scratchpad/`)
+	noisePath     = regexp.MustCompile(`/tmp/|/\.claude/|node_modules|/scratchpad/|/\.system_generated/|/brain/[^/]+/(?:scratch|\.user_uploaded)/`)
 	// DECISION: a commit is a `git commit` at a command position in a Bash
 	// call that succeeded. Agents commit quietly (`git commit -qm … && git log
 	// --oneline | head -1`), so git's own "[main 2b4b1ec] Subject" line is
@@ -160,17 +161,58 @@ var (
 )
 
 type toolInput struct {
-	Command         string `json:"command"`
-	Description     string `json:"description"`
-	RunInBackground bool   `json:"run_in_background"`
-	FilePath        string `json:"file_path"`
-	NotebookPath    string `json:"notebook_path"`
-	Path            string `json:"path"`
-	URL             string `json:"url"`
-	Query           string `json:"query"`
-	Skill           string `json:"skill"`
-	TaskID          string `json:"task_id"`
-	Message         string `json:"message"`
+	Command           string `json:"command"`
+	CommandLine       string `json:"CommandLine"`
+	Description       string `json:"description"`
+	ToolSummary       string `json:"toolSummary"`
+	RunInBackground   bool   `json:"run_in_background"`
+	IsDaemon          bool   `json:"IsDaemon"`
+	WaitMsBeforeAsync int    `json:"WaitMsBeforeAsync"`
+	FilePath          string `json:"file_path"`
+	NotebookPath      string `json:"notebook_path"`
+	Path              string `json:"path"`
+	CapPath           string `json:"Path"`
+	TargetFile        string `json:"TargetFile"`
+	DirectoryPath     string `json:"DirectoryPath"`
+	SearchPath        string `json:"SearchPath"`
+	URL               string `json:"url"`
+	CapURL            string `json:"Url"`
+	Query             string `json:"query"`
+	CapQuery          string `json:"Query"`
+	Domain            string `json:"domain"`
+	Skill             string `json:"skill"`
+	TaskID            string `json:"task_id"`
+	CapTaskID         string `json:"TaskId"`
+	Action            string `json:"action"`
+	CapAction         string `json:"Action"`
+	TypeName          string `json:"TypeName"`
+	Role              string `json:"Role"`
+	Message           string `json:"message"`
+	Text              string `json:"text"`
+}
+
+func (in toolInput) cmd() string {
+	return firstNonEmpty(in.Command, in.CommandLine)
+}
+
+func (in toolInput) desc() string {
+	return firstNonEmpty(in.Description, in.ToolSummary, in.Role)
+}
+
+func (in toolInput) targetPath() string {
+	return firstNonEmpty(in.FilePath, in.NotebookPath, in.Path, in.CapPath, in.TargetFile, in.DirectoryPath, in.SearchPath)
+}
+
+func (in toolInput) taskID() string {
+	return firstNonEmpty(in.TaskID, in.CapTaskID)
+}
+
+func (in toolInput) taskAction() string {
+	return strings.ToLower(firstNonEmpty(in.Action, in.CapAction))
+}
+
+func (in toolInput) urlStr() string {
+	return firstNonEmpty(in.URL, in.CapURL)
 }
 
 func (c *ToolCall) ref() CallRef {
@@ -249,32 +291,41 @@ func (s *Session) Relations() *Relations {
 	for i, c := range s.ToolCalls {
 		res := c.ResultText()
 		m := backgroundID.FindStringSubmatch(res)
-		if m == nil && !inputs[i].RunInBackground {
+		bgID := ""
+		if m != nil {
+			bgID = firstNonEmpty(m[1], m[2], m[3])
+		}
+		isAGBg := c.Name == "run_command" && (inputs[i].IsDaemon || bgID != "")
+		if bgID == "" && !inputs[i].RunInBackground && !isAGBg {
 			continue
 		}
 		id := fmt.Sprintf("task-%d", c.Action)
-		if m != nil {
-			id = m[1]
+		if bgID != "" {
+			id = bgID
 		}
-		label := inputs[i].Description
+		label := inputs[i].desc()
 		if label == "" {
-			label = firstLine(inputs[i].Command, 60)
+			label = firstLine(inputs[i].cmd(), 60)
 		}
 		taskAt[id] = len(rel.Tasks)
 		rel.Tasks = append(rel.Tasks, Task{ID: id, Label: label, Launch: c.ref(), Pickups: []CallRef{}})
 	}
 	for i, c := range s.ToolCalls {
 		raw := string(c.Input)
+		tid := inputs[i].taskID()
+		tact := inputs[i].taskAction()
 		for id, ti := range taskAt {
 			t := &rel.Tasks[ti]
 			if c.ID == t.Launch.ToolID || c.At.Before(t.Launch.At) {
 				continue
 			}
 			switch {
-			case c.Name == "TaskStop" && inputs[i].TaskID == id:
+			case (c.Name == "TaskStop" && tid == id) || (c.Name == "manage_task" && tact == "kill" && tid == id):
 				r := c.ref()
 				t.Stop = &r
-			case (c.Name == "TaskOutput" && inputs[i].TaskID == id) || strings.Contains(raw, "/"+id+".") || strings.Contains(raw, id+".output"):
+			case (c.Name == "TaskOutput" && tid == id) ||
+				(c.Name == "manage_task" && (tact == "status" || tact == "send_input") && tid == id) ||
+				strings.Contains(raw, "/"+id+".") || strings.Contains(raw, id+".output") || strings.Contains(raw, "/"+id+".log"):
 				t.Pickups = append(t.Pickups, c.ref())
 				t.Output = c.ResultText()
 			}
@@ -303,10 +354,12 @@ func (s *Session) Relations() *Relations {
 			}
 		}
 		for _, c := range sa.Session.ToolCalls {
-			if c.Name == "SubagentHandback" {
+			if c.Name == "SubagentHandback" || c.Name == "send_message" || c.Name == "post_message" {
 				var in toolInput
 				if json.Unmarshal(c.Input, &in) == nil {
-					hb.Message = in.Message
+					if msg := firstNonEmpty(in.Message, in.Text); msg != "" {
+						hb.Message = msg
+					}
 				}
 			}
 		}
@@ -366,40 +419,59 @@ func (s *Session) Relations() *Relations {
 	}
 	for i, c := range s.ToolCalls {
 		in := inputs[i]
+		cmd := in.cmd()
 		switch {
-		case c.Name == "Read" || c.Name == "Glob" || c.Name == "Grep" || c.Name == "LS":
-			touch(c, firstNonEmpty(in.FilePath, in.Path), "read")
-		case c.Name == "Write" || c.Name == "Edit" || c.Name == "MultiEdit" || c.Name == "NotebookEdit":
-			touch(c, firstNonEmpty(in.FilePath, in.NotebookPath), "write")
-		case c.Name == "Bash" && in.Command != "":
+		case c.Name == "Read" || c.Name == "Glob" || c.Name == "Grep" || c.Name == "LS" ||
+			c.Name == "read_file" || c.Name == "view_file" || c.Name == "list_dir" || c.Name == "grep_search" || c.Name == "find_by_name":
+			p := in.targetPath()
+			touch(c, p, "read")
+			if (c.Name == "read_file" || c.Name == "Read") && p != "" {
+				if m := agSkillFileRe.FindStringSubmatch(p); m != nil {
+					reach("skill", m[1], c)
+				}
+			}
+		case c.Name == "Write" || c.Name == "Edit" || c.Name == "MultiEdit" || c.Name == "NotebookEdit" ||
+			c.Name == "write_file" || c.Name == "edit_file" || c.Name == "replace_file_content" || c.Name == "multi_replace_file_content":
+			touch(c, in.targetPath(), "write")
+		case (c.Name == "Bash" || c.Name == "run_command") && cmd != "":
 			seen := map[string]bool{}
-			for _, p := range pathInCommand.FindAllString(in.Command, -1) {
+			for _, p := range pathInCommand.FindAllString(cmd, -1) {
 				if seen[p] {
 					continue
 				}
 				seen[p] = true
 				mode := "read"
-				if writesTo(in.Command, p) {
+				if writesTo(cmd, p) {
 					mode = "write"
 				}
 				touch(c, p, mode)
 			}
 			if !c.IsError && c.Paired {
-				rel.Commits = append(rel.Commits, commitsIn(in.Command, c.ResultText(), c.ref())...)
+				rel.Commits = append(rel.Commits, commitsIn(cmd, c.ResultText(), c.ref())...)
 			}
-		case c.Name == "WebFetch" && in.URL != "":
-			host := in.URL
-			if u, err := url.Parse(in.URL); err == nil && u.Host != "" {
+		case (c.Name == "WebFetch" || c.Name == "read_url_content") && in.urlStr() != "":
+			uStr := in.urlStr()
+			host := uStr
+			if u, err := url.Parse(uStr); err == nil && u.Host != "" {
 				host = u.Host
 			}
 			reach("web", host, c)
-		case c.Name == "WebSearch":
-			reach("search", "web search", c)
+		case c.Name == "WebSearch" || c.Name == "search_web":
+			name := "web search"
+			if in.Domain != "" {
+				name = in.Domain
+			}
+			reach("search", name, c)
 		case c.Name == "Skill" && in.Skill != "":
 			reach("skill", in.Skill, c)
 		case strings.HasPrefix(c.Name, "mcp__"):
 			parts := strings.SplitN(c.Name, "__", 3)
 			if len(parts) >= 2 {
+				reach("connector", parts[1], c)
+			}
+		case strings.HasPrefix(c.Name, "mcp_"):
+			parts := strings.SplitN(c.Name, "_", 3)
+			if len(parts) >= 3 && parts[1] != "" {
 				reach("connector", parts[1], c)
 			}
 		}
@@ -425,7 +497,7 @@ func (s *Session) Relations() *Relations {
 			if at.Action >= 0 && at.Action < len(s.Actions) && s.Actions[at.Action].Cwd != "" {
 				cwd = s.Actions[at.Action].Cwd
 			}
-			if where := resolvePath(p, cwd, inputs[i].Command); where != "" {
+			if where := resolvePath(p, cwd, inputs[i].cmd()); where != "" {
 				if votes[where] == 0 {
 					order = append(order, where)
 				}
@@ -745,7 +817,7 @@ func (s *Session) images(want int) ([]ImageRef, string) {
 	// belongs to, given the turn of the record before it.
 	walk := func(sess *Session, agent string, turnOf func(r *Record, turn int) int, turn int) {
 		for _, r := range sess.Records {
-			if r.Type != "user" || r.Message == nil {
+			if (r.Type != "user" && r.Type != AGTypeUserInput && r.Type != AGTypeGeneric) || r.Message == nil {
 				continue
 			}
 			turn = turnOf(r, turn)

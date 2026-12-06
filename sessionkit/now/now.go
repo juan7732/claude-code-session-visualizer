@@ -18,7 +18,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/antigravity"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/catalog"
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/transcript"
 )
 
 // DefaultWindow is how far back a session must have done something to be listed.
@@ -54,6 +56,7 @@ type Report struct {
 // Session is one session at work, or lately at work.
 type Session struct {
 	ID      string `json:"id"`
+	Harness string `json:"harness"`
 	Project string `json:"project"` // the slug Claude Code files it under
 	// Cwd is the directory the session started in, when the process or the
 	// index says; WorkDir is where its last record was written from.
@@ -75,6 +78,8 @@ type Session struct {
 	Since time.Time `json:"since"`
 	// WaitingFor is Claude Code's word for what a blocked session waits for.
 	WaitingFor string `json:"waiting_for,omitempty"`
+	// Focus is the latest update_focus phrase reported by an active Antigravity turn.
+	Focus string `json:"focus,omitempty"`
 	// Tools are the calls running now, oldest first. LastTool is the call that
 	// came back last: what the model is looking at while it works.
 	Tools    []Tool `json:"tools,omitempty"`
@@ -114,6 +119,9 @@ type Tool struct {
 
 // Cache is the prompt cache as the session's last request left it.
 type Cache struct {
+	// Implicit is true for Gemini's server-side implicit cache (no write
+	// surcharge, soft ~1h window rather than a hard guaranteed countdown).
+	Implicit bool `json:"implicit,omitempty"`
 	// Of the last request's input: read from the cache, written to it, and
 	// neither. HitRatio is the part that was read.
 	ReadTokens    int     `json:"read_tokens"`
@@ -137,11 +145,15 @@ type Cache struct {
 type Options struct {
 	// Window is how far back a session must have done something; 0 is DefaultWindow.
 	Window time.Duration
+	// Harness narrows the report to "claude" or "antigravity" when non-empty.
+	Harness string
 	// Now is the moment asked about; zero is the clock's.
 	Now time.Time
 	// Known says what the index holds of a session: its title, for a
 	// transcript whose tail has none, and the directory it started in.
 	Known func(id string) (title, cwd string)
+	// AntigravityAppPath overrides /Applications/Antigravity.app in tests.
+	AntigravityAppPath string
 }
 
 // Reader answers what is going on now. It keeps what it read of each
@@ -173,6 +185,9 @@ type cached struct {
 
 // Read builds the report from a fresh look at Claude Code's data directory.
 func (r *Reader) Read(rep *catalog.Report, opt Options) (*Report, error) {
+	if opt.Harness != "" && opt.Harness != transcript.HarnessClaude && opt.Harness != transcript.HarnessAntigravity {
+		return nil, errors.New("unknown harness " + opt.Harness + " (one of: claude, antigravity)")
+	}
 	now := opt.Now
 	if now.IsZero() {
 		now = time.Now()
@@ -196,6 +211,14 @@ func (r *Reader) Read(rep *catalog.Report, opt Options) (*Report, error) {
 		}
 	}
 
+	var agDaemon *antigravity.DaemonInfo
+	for _, d := range rep.AntigravityDaemons {
+		if alive(d.PID) {
+			dc := d
+			agDaemon = &dc
+		}
+	}
+
 	cutoff := now.Add(-window)
 	seen := map[string]bool{}
 	keep := map[string]bool{}
@@ -203,7 +226,79 @@ func (r *Reader) Read(rep *catalog.Report, opt Options) (*Report, error) {
 		if l.File.Kind != "main" {
 			continue
 		}
+		h := l.File.Harness
+		if h == "" {
+			h = transcript.HarnessClaude
+		}
+		if opt.Harness != "" && h != opt.Harness {
+			continue
+		}
 		seen[l.File.ID] = true
+
+		if h == transcript.HarnessAntigravity {
+			agActive := agDaemon != nil && (l.File.Status == antigravity.StatusRunning || l.File.NotFullyIdle)
+			if l.File.ModTime.Before(cutoff) {
+				if agActive {
+					out.RunningOutside++
+				}
+				continue
+			}
+			keep[l.File.Path] = true
+			t, err := r.tailOf(l.File.Path, l.File.Bytes, l.File.ModTime)
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					continue
+				}
+				return nil, err
+			}
+			s := Session{
+				ID:         l.File.ID,
+				Harness:    transcript.HarnessAntigravity,
+				Project:    l.Project.Slug,
+				Cwd:        l.File.Cwd,
+				WorkDir:    l.File.Cwd,
+				Title:      l.File.Title,
+				LastPrompt: head(t.lastPrompt, 280),
+				LastAt:     t.lastAt,
+				Model:      t.model,
+				Bytes:      l.File.Bytes,
+				Running:    agDaemon != nil,
+			}
+			if s.LastAt.IsZero() {
+				s.LastAt = l.File.ModTime
+			}
+			if opt.Known != nil {
+				title, cwd := opt.Known(s.ID)
+				if s.Cwd == "" {
+					s.Cwd = cwd
+				}
+				if s.Title == "" {
+					s.Title = title
+				}
+			}
+			if s.Title == "" && t.title != "" {
+				s.Title = t.title
+			}
+			if agDaemon != nil {
+				s.Entrypoint = "antigravity"
+				s.PID = agDaemon.PID
+				s.Process = strings.ToLower(strings.TrimPrefix(l.File.Status, "CASCADE_RUN_STATUS_"))
+				for _, sub := range l.File.SubagentFiles {
+					if sub.Status == antigravity.StatusRunning && now.Sub(sub.ModTime) <= subagentQuiet {
+						s.Subagents++
+					}
+				}
+				s.Host = antigravityHost(s.Cwd, l.File.Cwds, opt.AntigravityAppPath)
+			} else if h := antigravityHost(s.Cwd, l.File.Cwds, opt.AntigravityAppPath); h != nil {
+				// Even when idle/closed, Host lets Open in Antigravity / KeepWarm raise the app.
+				s.Host = h
+			}
+			decideAntigravity(&s, t, l.File, agDaemon != nil, now)
+			s.Cache = cacheOf(t, now)
+			out.Sessions = append(out.Sessions, s)
+			continue
+		}
+
 		proc, running := live[l.File.ID]
 		if l.File.ModTime.Before(cutoff) {
 			if running {
@@ -219,7 +314,7 @@ func (r *Reader) Read(rep *catalog.Report, opt Options) (*Report, error) {
 			}
 			return nil, err
 		}
-		s := Session{ID: l.File.ID, Project: l.Project.Slug, WorkDir: t.cwd, Title: t.title, LastPrompt: head(t.lastPrompt, 280),
+		s := Session{ID: l.File.ID, Harness: transcript.HarnessClaude, Project: l.Project.Slug, WorkDir: t.cwd, Title: t.title, LastPrompt: head(t.lastPrompt, 280),
 			LastAt: t.lastAt, Model: t.model, Bytes: l.File.Bytes, Running: running}
 		if s.LastAt.IsZero() {
 			s.LastAt = l.File.ModTime
@@ -247,18 +342,20 @@ func (r *Reader) Read(rep *catalog.Report, opt Options) (*Report, error) {
 		out.Sessions = append(out.Sessions, s)
 	}
 	// A process whose session has no transcript yet (just opened) is at work too.
-	for id, proc := range live {
-		if seen[id] {
-			continue
+	if opt.Harness == "" || opt.Harness == transcript.HarnessClaude {
+		for id, proc := range live {
+			if seen[id] {
+				continue
+			}
+			if millis(proc.UpdatedAt).Before(cutoff) {
+				out.RunningOutside++
+				continue
+			}
+			at := millis(proc.StatusUpdatedAt)
+			out.Sessions = append(out.Sessions, Session{ID: id, Harness: transcript.HarnessClaude, Cwd: proc.Cwd, Running: true, Name: proc.Name, Entrypoint: proc.Entrypoint,
+				PID: proc.PID, Process: proc.Status, State: processState(proc.Status), WaitingFor: proc.WaitingFor, Since: at, LastAt: at,
+				Host: r.hostOf(rep.ClaudeDir, proc.PID, proc.StartedAt, proc.Cwd, now)})
 		}
-		if millis(proc.UpdatedAt).Before(cutoff) {
-			out.RunningOutside++
-			continue
-		}
-		at := millis(proc.StatusUpdatedAt)
-		out.Sessions = append(out.Sessions, Session{ID: id, Cwd: proc.Cwd, Running: true, Name: proc.Name, Entrypoint: proc.Entrypoint,
-			PID: proc.PID, Process: proc.Status, State: processState(proc.Status), WaitingFor: proc.WaitingFor, Since: at, LastAt: at,
-			Host: r.hostOf(rep.ClaudeDir, proc.PID, proc.StartedAt, proc.Cwd, now)})
 	}
 	sort.SliceStable(out.Sessions, func(i, j int) bool {
 		a, b := out.Sessions[i], out.Sessions[j]
@@ -317,15 +414,51 @@ func decide(s *Session, t *tail, proc catalog.LiveSession, running bool, now tim
 	}
 }
 
+func decideAntigravity(s *Session, t *tail, f catalog.SessionFile, daemonAlive bool, now time.Time) {
+	last := s.LastAt
+	s.LastTool = t.lastTool
+	switch {
+	case !daemonAlive:
+		s.State, s.Since = StateClosed, last
+		s.Said = t.said
+	case f.Status == antigravity.StatusRunning:
+		s.Focus = t.focus
+		switch {
+		case asksThePerson(t.pending) != "":
+			s.State, s.Since, s.WaitingFor, s.Tools = StateBlocked, t.pending[0].Since, asksThePerson(t.pending), t.pending
+		case len(t.pending) > 0:
+			s.State, s.Since, s.Tools = StateTool, t.pending[0].Since, t.pending
+			s.MaybePermission = allQuick(t.pending) && now.Sub(t.pending[0].Since) >= permissionAfter
+		default:
+			s.State, s.Since = StateModel, last
+		}
+	case f.NotFullyIdle || s.Subagents > 0:
+		s.State, s.Since = StateBackground, last
+		if t.ended && !t.endedAt.IsZero() {
+			s.Since = t.endedAt
+		}
+		s.Said = t.said
+		s.Focus = t.focus
+	default:
+		s.State, s.Since = StateYou, last
+		if t.ended && !t.endedAt.IsZero() {
+			s.Since = t.endedAt
+		}
+		s.Said = t.said
+	}
+}
+
 // asksThePerson says what a pending call waits for when the call is a
 // question to the person, "" otherwise.
 func asksThePerson(pending []Tool) string {
 	for _, p := range pending {
 		switch p.Name {
-		case "AskUserQuestion":
+		case "AskUserQuestion", "ask_question":
 			return "an answer to its question"
 		case "ExitPlanMode":
 			return "your word on its plan"
+		case "ask_custom_permission":
+			return "your permission"
 		}
 	}
 	return ""
@@ -336,7 +469,10 @@ func asksThePerson(pending []Tool) string {
 const permissionAfter = 10 * time.Second
 
 // quickTools read or change a file and come back within a moment.
-var quickTools = map[string]bool{"Read": true, "Edit": true, "MultiEdit": true, "Write": true, "NotebookEdit": true, "Glob": true, "Grep": true, "LS": true}
+var quickTools = map[string]bool{
+	"Read": true, "Edit": true, "MultiEdit": true, "Write": true, "NotebookEdit": true, "Glob": true, "Grep": true, "LS": true,
+	"read_file": true, "edit_file": true, "write_file": true, "list_dir": true, "grep_search": true, "find_by_name": true,
+}
 
 // allQuick reports whether every pending call is of a kind that answers at once.
 //
@@ -378,7 +514,7 @@ func cacheOf(t *tail, now time.Time) *Cache {
 	if u == nil {
 		return nil
 	}
-	c := &Cache{ReadTokens: u.CacheReadInputTokens, WrittenTokens: u.CacheCreationInputTokens, InputTokens: u.InputTokens,
+	c := &Cache{Implicit: t.implicit, ReadTokens: u.CacheReadInputTokens, WrittenTokens: u.CacheCreationInputTokens, InputTokens: u.InputTokens,
 		ContextTokens: u.ContextTokens(), TTLSeconds: t.ttl, LastRequestAt: t.requestAt}
 	if total := u.ContextTokens(); total > 0 {
 		c.HitRatio = float64(u.CacheReadInputTokens) / float64(total)

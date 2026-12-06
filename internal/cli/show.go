@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/archive"
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/pricing"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/stats"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/transcript"
 )
@@ -63,7 +64,7 @@ that subagent's own transcript. --thinking adds thinking text to the timeline. -
 			if r.ArchivedOnly {
 				fmt.Fprintln(w, "Source   gone from ~/.claude; showing the archived copy")
 			}
-			printTimeline(w, s, r.Project, width, showContext, showThinking)
+			printTimeline(w, s, r.Project, r.Pricing, width, showContext, showThinking)
 			return nil
 		},
 	}
@@ -82,8 +83,8 @@ type event struct {
 	text string
 }
 
-func printTimeline(w io.Writer, s *transcript.Session, project string, width int, showContext, showThinking bool) {
-	sum := stats.Compute(s, project, stats.Options{})
+func printTimeline(w io.Writer, s *transcript.Session, project string, pt *pricing.Table, width int, showContext, showThinking bool) {
+	sum := stats.Compute(s, project, stats.Options{Pricing: pt})
 	fmt.Fprintf(w, "Session  %s  %s\n", s.ID, sum.Title)
 	fmt.Fprintf(w, "Project  %s\n", project)
 	for i, c := range s.Cwds {
@@ -99,8 +100,12 @@ func printTimeline(w io.Writer, s *transcript.Session, project string, width int
 	for _, m := range sum.Models {
 		models = append(models, fmt.Sprintf("%s ×%d", m.Name, m.Count))
 	}
-	fmt.Fprintf(w, "Totals   turns %d · actions %d · tool calls %d · compactions %d · subagents %d · api errors %d · synthetic %d · cost %s\n",
-		sum.Turns+sum.SystemTurns, sum.Requests, sum.ToolCalls, sum.Compactions, sum.Subagents, sum.APIErrors, sum.Synthetic, money(sum.ClaudeCodeCostUSD))
+	cost := sum.CostUSD
+	if cost == nil && len(sum.UnknownCostModels) == 0 {
+		cost = sum.ClaudeCodeCostUSD
+	}
+	fmt.Fprintf(w, "Totals   turns %d · actions %d · tool calls %d · compactions %d · subagents %d · api errors %d · synthetic %d · API-eq. %s\n",
+		sum.Turns+sum.SystemTurns, sum.Requests, sum.ToolCalls, sum.Compactions, sum.Subagents, sum.APIErrors, sum.Synthetic, money(cost))
 	fmt.Fprintf(w, "Context  %d injected blocks in prompts · %d attachments", sum.Injected, sum.Attachments)
 	if !showContext {
 		fmt.Fprint(w, "   (--context to show them)")

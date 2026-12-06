@@ -9,6 +9,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/catalog"
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/home"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/search"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/store"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/transcript"
@@ -256,5 +257,91 @@ func TestListDoesNotHideAStaleArchive(t *testing.T) {
 	}
 	if row, _ := a.Store.Session(fixtureID); row.Schema != store.IndexedVersion || count("files") != files {
 		t.Fatalf("after ingest: schema=%d files=%d, want %d and %d", row.Schema, count("files"), store.IndexedVersion, files)
+	}
+}
+
+// Issue #11: a transcript whose records carry a different sessionId than its
+// filename archives, indexes segments without foreign-key failure, and lists
+// under the canonical file ID.
+func TestIngestMismatchedRecordSessionID(t *testing.T) {
+	claude := t.TempDir()
+	proj := filepath.Join(claude, "projects", "-Users-me-work")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fileID := "11111111-2222-3333-4444-555555555555"
+	wrongID := "88888888-7777-6666-5555-444444444444"
+	lines := `{"type":"user","uuid":"u1","sessionId":"` + wrongID + `","turnOrigin":"human","timestamp":"2026-11-08T01:00:00Z","message":{"role":"user","content":"canonical check"}}` + "\n" +
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","requestId":"r1","sessionId":"` + wrongID + `","timestamp":"2026-11-08T01:00:01Z","message":{"model":"claude-fable-5-1","content":[{"type":"text","text":"all good"}],"usage":{"input_tokens":100,"output_tokens":20}}}` + "\n"
+	if err := os.WriteFile(filepath.Join(proj, fileID+".jsonl"), []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := catalog.InspectDir(claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := rep.Find(fileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	skitHome := t.TempDir()
+	a, err := OpenAt(skitHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+
+	sum, _, err := a.Summary(l)
+	if err != nil || sum.ID != fileID {
+		t.Fatalf("Summary = %q, %v; want %q", sum.ID, err, fileID)
+	}
+	res, err := a.Ingest(l, Options{})
+	if err != nil || res.Action != "archived" || res.ID != fileID {
+		t.Fatalf("Ingest = %+v, %v", res, err)
+	}
+	hits, err := search.Run(a.Store, "canonical", search.Options{Limit: 10})
+	if err != nil || len(hits) != 1 || hits[0].Session != fileID {
+		t.Fatalf("search hits = %+v, %v", hits, err)
+	}
+}
+
+// Issue #1: editing pricing.json invalidates cached summaries on next open so
+// List reflects the user's updated rates without re-ingesting raw transcripts.
+func TestPricingEditRefreshesCachedSummary(t *testing.T) {
+	claude, l := seed(t)
+	skitHome := t.TempDir()
+
+	a, err := OpenAt(skitHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum1, _, err := a.Summary(l)
+	if err != nil || sum1.CostUSD == nil {
+		t.Fatalf("initial summary: cost=%v err=%v", sum1.CostUSD, err)
+	}
+	origCost := *sum1.CostUSD
+	a.Close()
+
+	// Double every rate for claude-fable-* and claude-haiku-5*.
+	custom := `{"updated":"user-edit","models":{` +
+		`"claude-fable-*":{"input_per_million":10,"output_per_million":50,"cache_write_5m_per_million":12.5,"cache_write_1h_per_million":20,"cache_read_per_million":1.0},` +
+		`"claude-haiku-5*":{"input_per_million":2,"output_per_million":10,"cache_write_5m_per_million":2.5,"cache_write_1h_per_million":4,"cache_read_per_million":0.2}}}`
+	if err := os.WriteFile(home.PricingPath(skitHome), []byte(custom), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	a2, err := OpenAt(skitHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a2.Close()
+	rep, _ := catalog.InspectDir(claude)
+	rows, err := a2.List(rep, "", true, 0, nil)
+	if err != nil || len(rows) != 1 || rows[0].CostUSD == nil {
+		t.Fatalf("list after pricing edit: rows=%+v err=%v", rows, err)
+	}
+	if diff := *rows[0].CostUSD - 2*origCost; diff < -1e-9 || diff > 1e-9 {
+		t.Fatalf("updated cost = %v, want 2x %v", *rows[0].CostUSD, origCost)
 	}
 }

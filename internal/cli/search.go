@@ -127,6 +127,7 @@ leaves out tool calls and their results.`,
 	cmd.Flags().StringVar(&opt.Mode, "mode", search.ModeKeyword, "keyword (the words), meaning (what it says; needs `skit embed`) or hybrid (meaning first, then the words)")
 	cmd.Flags().IntVarP(&opt.Limit, "limit", "n", 20, "maximum hits")
 	cmd.Flags().StringVarP(&opt.Project, "project", "p", "", "only projects whose slug contains this text")
+	cmd.Flags().StringVar(&opt.Harness, "harness", "", "only sessions from this harness: claude or antigravity")
 	cmd.Flags().StringVar(&opt.Session, "session", "", "only this session (id or unique prefix)")
 	cmd.Flags().StringSliceVar(&opt.Kinds, "kind", nil, "only these kinds, comma-separated: "+strings.Join(search.Kinds, ", "))
 	cmd.Flags().BoolVar(&opt.NoTools, "no-tools", false, "leave out tool calls and their results")

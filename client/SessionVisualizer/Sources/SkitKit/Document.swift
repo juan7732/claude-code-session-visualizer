@@ -6,6 +6,7 @@ import Foundation
 
 public struct SessionDocument: Codable, Sendable, Equatable, Identifiable {
     public var id: String
+    public var harness: String?
     public var title: String?
     public var cwd: String?
     public var gitBranch: String?
@@ -28,16 +29,64 @@ public struct SessionDocument: Codable, Sendable, Equatable, Identifiable {
     @EmptyWhenNull public var toolCalls: [ToolCall]
     @EmptyWhenNull public var compactions: [Compaction]
     @EmptyWhenNull public var subagents: [Subagent]
+    @EmptyWhenNull public var prLinks: [PRLink]
+    public var cost: CostState?
     public var summary: SessionSummary
 
     enum CodingKeys: String, CodingKey {
-        case id, title, cwd, cwds, entrypoints, versions, project, partial, branches
+        case id, harness, title, cwd, cwds, entrypoints, versions, project, partial, branches, cost
         case gitBranch = "git_branch"
         case firstAt = "first_at"
         case lastAt = "last_at"
         case archivedOnly = "archived_only"
         case prompts, turns, actions, compactions, subagents, summary
         case toolCalls = "tool_calls"
+        case prLinks = "pr_links"
+    }
+}
+
+/// Claude Code's own running `cost-state` record in snake_case.
+public struct CostState: Codable, Sendable, Equatable {
+    public var totalCostUsd: Double
+    public var totalDuration: Int64
+    public var totalApiDuration: Int64
+    public var totalApiDurationWithoutRetries: Int64
+    public var totalToolDuration: Int64
+    public var totalLinesAdded: Int
+    public var totalLinesRemoved: Int
+    public var hasUnknownModelCost: Bool
+    public var modelUsage: [String: ModelUsage]?
+
+    public struct ModelUsage: Codable, Sendable, Equatable {
+        public var inputTokens: Int
+        public var outputTokens: Int
+        public var thinkingTokens: Int
+        public var cacheReadInputTokens: Int
+        public var cacheCreationInputTokens: Int
+        public var webSearchRequests: Int
+        public var costUsd: Double
+
+        enum CodingKeys: String, CodingKey {
+            case inputTokens = "input_tokens"
+            case outputTokens = "output_tokens"
+            case thinkingTokens = "thinking_tokens"
+            case cacheReadInputTokens = "cache_read_input_tokens"
+            case cacheCreationInputTokens = "cache_creation_input_tokens"
+            case webSearchRequests = "web_search_requests"
+            case costUsd = "cost_usd"
+        }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case totalCostUsd = "total_cost_usd"
+        case totalDuration = "total_duration"
+        case totalApiDuration = "total_api_duration"
+        case totalApiDurationWithoutRetries = "total_api_duration_without_retries"
+        case totalToolDuration = "total_tool_duration"
+        case totalLinesAdded = "total_lines_added"
+        case totalLinesRemoved = "total_lines_removed"
+        case hasUnknownModelCost = "has_unknown_model_cost"
+        case modelUsage = "model_usage"
     }
 }
 
@@ -65,13 +114,15 @@ public struct Turn: Codable, Sendable, Equatable {
     public var actionIndexes: [Int]
     public var toolCalls: Int
     public var usage: Usage
+    public var costUsd: Double?
+    public var cacheSavedUsd: Double?
     public var apiErrors: Int
     public var rewound: Bool
 
     public var isHuman: Bool { origin == "human" }
     public var duration: TimeInterval { max(0, endAt.timeIntervalSince(startAt)) }
 
-    public init(index: Int, origin: String, promptIndex: Int?, startAt: Date, endAt: Date, actionIndexes: [Int], toolCalls: Int, usage: Usage, apiErrors: Int = 0, rewound: Bool = false) {
+    public init(index: Int, origin: String, promptIndex: Int?, startAt: Date, endAt: Date, actionIndexes: [Int], toolCalls: Int, usage: Usage, costUsd: Double? = nil, cacheSavedUsd: Double? = nil, apiErrors: Int = 0, rewound: Bool = false) {
         self.index = index
         self.origin = origin
         self.promptIndex = promptIndex
@@ -80,6 +131,8 @@ public struct Turn: Codable, Sendable, Equatable {
         self.actionIndexes = actionIndexes
         self.toolCalls = toolCalls
         self.usage = usage
+        self.costUsd = costUsd
+        self.cacheSavedUsd = cacheSavedUsd
         self.apiErrors = apiErrors
         self.rewound = rewound
     }
@@ -89,6 +142,8 @@ public struct Turn: Codable, Sendable, Equatable {
         case startAt = "start_at"
         case endAt = "end_at"
         case toolCalls = "tool_calls"
+        case costUsd = "cost_usd"
+        case cacheSavedUsd = "cache_saved_usd"
         case apiErrors = "api_errors"
     }
 
@@ -106,6 +161,8 @@ public struct Turn: Codable, Sendable, Equatable {
         actionIndexes = (try c.decodeIfPresent([Ref].self, forKey: .actions) ?? []).map(\.index)
         toolCalls = try c.decodeIfPresent(Int.self, forKey: .toolCalls) ?? 0
         usage = try c.decode(Usage.self, forKey: .usage)
+        costUsd = try c.decodeIfPresent(Double.self, forKey: .costUsd)
+        cacheSavedUsd = try c.decodeIfPresent(Double.self, forKey: .cacheSavedUsd)
         apiErrors = try c.decodeIfPresent(Int.self, forKey: .apiErrors) ?? 0
         rewound = try c.decodeIfPresent(Bool.self, forKey: .rewound) ?? false
     }
@@ -118,6 +175,8 @@ public struct Turn: Codable, Sendable, Equatable {
         try c.encode(endAt, forKey: .endAt)
         try c.encode(toolCalls, forKey: .toolCalls)
         try c.encode(usage, forKey: .usage)
+        try c.encodeIfPresent(costUsd, forKey: .costUsd)
+        try c.encodeIfPresent(cacheSavedUsd, forKey: .cacheSavedUsd)
     }
 }
 
@@ -134,12 +193,16 @@ public struct Action: Codable, Sendable, Equatable {
     public var rewound: Bool?
     public var cwd: String?
     public var usage: Usage
+    public var costUsd: Double?
+    public var cacheSavedUsd: Double?
     @EmptyWhenNull public var blocks: [Block]
 
     enum CodingKeys: String, CodingKey {
         case index, turn, model, at, synthetic, rewound, cwd, usage, blocks
         case stopReason = "stop_reason"
         case syntheticKind = "synthetic_kind"
+        case costUsd = "cost_usd"
+        case cacheSavedUsd = "cache_saved_usd"
     }
 
     /// What the model wrote for the human to read.
@@ -227,12 +290,59 @@ public struct Compaction: Codable, Sendable, Equatable {
     public var at: Date
     public var metadata: Metadata?
     public var summary: String?
+    public var usage: Usage?
+    public var model: String?
+    public var costUsd: Double?
+    public var cacheSavedUsd: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case at, metadata, summary, usage, model
+        case costUsd = "cost_usd"
+        case cacheSavedUsd = "cache_saved_usd"
+    }
 
     public struct Metadata: Codable, Sendable, Equatable {
         public var trigger: String?
         public var preTokens: Int?
         public var postTokens: Int?
         public var cumulativeDroppedTokens: Int?
+        public var durationMs: Int?
+        public var preservedSegment: PreservedSegment?
+        public var preservedMessages: PreservedMessages?
+
+        public struct PreservedSegment: Codable, Sendable, Equatable {
+            public var headUuid: String?
+            public var anchorUuid: String?
+            public var tailUuid: String?
+
+            enum CodingKeys: String, CodingKey {
+                case headUuid = "head_uuid"
+                case anchorUuid = "anchor_uuid"
+                case tailUuid = "tail_uuid"
+            }
+        }
+
+        public struct PreservedMessages: Codable, Sendable, Equatable {
+            public var anchorUuid: String?
+            public var uuids: [String]?
+            public var allUuids: [String]?
+
+            enum CodingKeys: String, CodingKey {
+                case uuids
+                case anchorUuid = "anchor_uuid"
+                case allUuids = "all_uuids"
+            }
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case trigger
+            case preTokens = "pre_tokens"
+            case postTokens = "post_tokens"
+            case cumulativeDroppedTokens = "cumulative_dropped_tokens"
+            case durationMs = "duration_ms"
+            case preservedSegment = "preserved_segment"
+            case preservedMessages = "preserved_messages"
+        }
     }
 }
 
@@ -248,8 +358,17 @@ public struct Subagent: Codable, Sendable, Equatable, Identifiable {
     public struct Meta: Codable, Sendable, Equatable {
         public var agentType: String?
         public var description: String?
+        public var toolUseId: String?
+        public var spawnDepth: Int?
         public var model: String?
         public var finished: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case description, model, finished
+            case agentType = "agent_type"
+            case toolUseId = "tool_use_id"
+            case spawnDepth = "spawn_depth"
+        }
     }
 
     /// The subagent's steps: the same shapes as the parent's, one level down.
@@ -509,6 +628,7 @@ public struct CompactionDetail: Codable, Sendable, Equatable {
 /// One hit of `GET /v0/search`.
 public struct SearchHit: Codable, Sendable, Equatable {
     public var session: String
+    public var harness: String?
     public var project: String?
     public var title: String?
     public var agent: String?
@@ -527,9 +647,10 @@ public struct SearchHit: Codable, Sendable, Equatable {
     /// On a meaning hit: how close its passage is to the query, 1 being the same.
     public var cosine: Double?
 
-    public init(session: String, project: String? = nil, title: String? = nil, agent: String? = nil, turn: Int, action: Int,
+    public init(session: String, harness: String? = nil, project: String? = nil, title: String? = nil, agent: String? = nil, turn: Int, action: Int,
                 kind: String, tool: String? = nil, at: Date? = nil, snippet: String, match: String? = nil, cosine: Double? = nil) {
         self.session = session
+        self.harness = harness
         self.project = project
         self.title = title
         self.agent = agent

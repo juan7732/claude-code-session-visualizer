@@ -17,14 +17,16 @@ struct NowPage: View {
                 header
                 switch store.now {
                 case .loaded(let report):
-                    if report.sessions.isEmpty {
-                        Text(NowContent.nothing(report)).font(.system(size: 13)).foregroundStyle(palette.muted).padding(.top, 20)
+                    let visible = report.sessions.filter { window.nowHarness.matches($0.harness) }
+                    if visible.isEmpty {
+                        Text(report.sessions.isEmpty ? NowContent.nothing(report) : "No \(window.nowHarness.label) session was active in \(NowContent.span(report.windowMinutes)).")
+                            .font(.system(size: 13)).foregroundStyle(palette.muted).padding(.top, 20)
                     } else {
                         // The cards count by themselves: a second is a redraw of a handful of cards.
                         SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { clock in
                             // One lazy grid, and nothing lazy inside a card.
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 340, maximum: 560), spacing: 14, alignment: .top)], alignment: .leading, spacing: 14) {
-                                ForEach(NowContent.ordered(report.sessions)) { session in
+                                ForEach(NowContent.ordered(visible)) { session in
                                     NowCard(session: session, now: Snapshot.active ? report.at : clock.date)
                                 }
                             }
@@ -50,14 +52,16 @@ struct NowPage: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        @Bindable var window = window
+        @Bindable var store = store
+        return VStack(alignment: .leading, spacing: 8) {
             Text("Now").font(.display(28))
             HStack(spacing: 12) {
                 if case .loaded(let report) = store.now {
-                    Text(NowContent.stamp(report)).font(.system(size: 13)).foregroundStyle(palette.muted)
+                    Text(NowContent.stamp(report, filter: window.nowHarness)).font(.system(size: 13)).foregroundStyle(palette.muted)
                 }
                 Spacer()
-                @Bindable var store = store
+                HarnessFilterBar(selection: $window.nowHarness)
                 Picker("At work in", selection: $store.nowMinutes) {
                     Text("The last hour").tag(60)
                     Text("4 hours").tag(240)
@@ -76,6 +80,7 @@ private struct NowCard: View {
     var session: NowReport.Session
     var now: Date
     @State private var hover = false
+    @State private var keepingWarm = false
 
     var body: some View {
         // Two readings at two distances. The edge says whose move it is (at work, yours, closed) and
@@ -95,8 +100,15 @@ private struct NowCard: View {
                 Text(NowContent.elapsed(from: session.since, to: now) + (session.state == .closed ? " ago" : "")).font(.system(size: 12.5)).monospacedDigit().foregroundStyle(palette.muted)
                 Spacer(minLength: 4)
                 Text(NowContent.place(session)).font(.system(size: 11.5)).foregroundStyle(palette.muted).lineLimit(1).truncationMode(.head)
+                HarnessBadge(harness: session.harness, compact: true)
             }
             Text(NowContent.title(session)).font(.system(size: 15, weight: .semibold)).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+            if let focus = NowContent.focusLine(session) {
+                HStack(spacing: 5) {
+                    Image(systemName: "scope").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(palette.accent)
+                    Text(focus).font(.system(size: 12, weight: .medium)).foregroundStyle(palette.ink2).lineLimit(1)
+                }
+            }
             if let detail = NowContent.detail(session) {
                 Text(detail).font(.system(size: 12.5, design: session.state == .tool || session.state == .model ? .monospaced : .default))
                     .foregroundStyle(session.state == .model ? palette.muted : palette.ink2)
@@ -107,22 +119,40 @@ private struct NowCard: View {
             }
             Spacer(minLength: 0)
             if let cache = session.cache { cacheRow(cache) }
-            HStack(spacing: 10) {
-                // A cache that is gone has nothing left to be reminded of.
-                if let expires = session.cache?.expiresAt, expires > now {
+            HStack(spacing: 8) {
+                // A cache that is gone has nothing left to be reminded of or kept warm.
+                if KeepWarm.canKeepWarm(session, now: now) {
                     let on = store.reminders.isOn(session.id)
-                    Button {
-                        store.reminders.toggle(session)
-                    } label: {
-                        Label(on ? "Reminder on" : "Remind me", systemImage: on ? "bell.fill" : "bell")
+                    ViewThatFits(in: .horizontal) {
+                        Button {
+                            store.reminders.toggle(session, now: now)
+                        } label: {
+                            Label(on ? "Reminder on" : "Remind me", systemImage: on ? "bell.fill" : "bell")
+                                .lineLimit(1).fixedSize()
+                        }
+                        Button {
+                            store.reminders.toggle(session, now: now)
+                        } label: {
+                            Image(systemName: on ? "bell.fill" : "bell")
+                        }
                     }
                     .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(on ? palette.accent : palette.muted)
                     .help(NowContent.reminderHelp(on: on, lead: CacheReminders.lead, available: CacheReminders.available, denied: store.reminders.denied))
+
+                    Button {
+                        withAnimation(.easeOut(duration: 0.14)) { keepingWarm.toggle() }
+                    } label: {
+                        Label("Keep Warm…", systemImage: "flame").lineLimit(1).fixedSize()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12, weight: keepingWarm ? .semibold : .regular))
+                    .foregroundStyle(keepingWarm ? palette.accent : palette.ink2)
+                    .help("Send or copy a short message to keep this prompt cache warm")
                 }
-                Spacer()
+                Spacer(minLength: 4)
                 if let project = session.project, !project.isEmpty {
                     Button("Details") { window.open(session: session.id, view: .summary) }
-                        .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(palette.muted)
+                        .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(palette.muted).lineLimit(1).fixedSize()
                         .help("Open this session here: its summary, transcript, canvas, timeline and files")
                 }
                 // Back to where the work is: the editor's window, or the terminal.
@@ -130,10 +160,15 @@ private struct NowCard: View {
                     Button {
                         HostOpener.open(host)
                     } label: {
-                        Label(HostContent.title(host), systemImage: "arrow.up.forward.app")
+                        Label(HostContent.title(host), systemImage: "arrow.up.forward.app").lineLimit(1).fixedSize()
                     }
                     .buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(palette.accent)
                     .help(HostContent.help(host))
+                }
+            }
+            if keepingWarm && KeepWarm.canKeepWarm(session, now: now) {
+                KeepWarmComposer(session: session) {
+                    withAnimation(.easeOut(duration: 0.14)) { keepingWarm = false }
                 }
             }
         }
@@ -236,8 +271,8 @@ nonisolated enum NowContent {
     static func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
 
     /// "3 sessions at work in the last hour: 1 waiting for you, 1 working, 1 closed."
-    static func stamp(_ report: NowReport) -> String {
-        let sessions = report.sessions
+    static func stamp(_ report: NowReport, filter: HarnessFilter = .all) -> String {
+        let sessions = report.sessions.filter { filter.matches($0.harness) }
         let window = span(report.windowMinutes)
         guard !sessions.isEmpty else { return "Nothing was at work in \(window)." }
         let blocked = sessions.filter { $0.state == .blocked }.count
@@ -259,9 +294,17 @@ nonisolated enum NowContent {
     static func nothing(_ report: NowReport) -> String {
         var text = "No session did anything in \(span(report.windowMinutes))."
         if report.runningOutsideWindow > 0 {
-            text += " \(count(report.runningOutsideWindow, "session")) \(report.runningOutsideWindow == 1 ? "is" : "are") open in Claude Code and quiet for longer: widen the window to see \(report.runningOutsideWindow == 1 ? "it" : "them")."
+            text += " \(count(report.runningOutsideWindow, "session")) \(report.runningOutsideWindow == 1 ? "is" : "are") open and quiet for longer: widen the window to see \(report.runningOutsideWindow == 1 ? "it" : "them")."
         }
         return text
+    }
+
+    static func focusLine(_ session: NowReport.Session) -> String? {
+        guard [.model, .tool, .blocked, .background].contains(session.state),
+              let focus = session.focus?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !focus.isEmpty
+        else { return nil }
+        return focus
     }
 
     static func span(_ minutes: Int) -> String {
@@ -289,14 +332,14 @@ nonisolated enum NowContent {
 
     static func kind(of tool: String) -> Activity {
         switch tool {
-        case "Bash": .command
-        case "Read": .reading
-        case "Glob", "Grep", "LS", "ToolSearch": .searching
-        case "Edit", "MultiEdit", "Write", "NotebookEdit": .editing
-        case "Agent", "Task": .subagent
-        case "Skill": .skill
-        case _ where tool.hasPrefix("Web"): .web
-        case _ where tool.hasPrefix("mcp__"): .connector
+        case "Bash", "run_command", "manage_task": .command
+        case "Read", "read_file", "view_file": .reading
+        case "Glob", "Grep", "LS", "ToolSearch", "grep_search", "find_by_name", "list_dir": .searching
+        case "Edit", "MultiEdit", "Write", "NotebookEdit", "edit_file", "write_file", "replace_file_content", "multi_replace_file_content": .editing
+        case "Agent", "Task", "invoke_subagent", "run_workflow", "swarm": .subagent
+        case "Skill", "search_marketplace": .skill
+        case _ where tool.hasPrefix("Web"), "search_web", "read_url_content": .web
+        case _ where tool.hasPrefix("mcp__"), _ where tool.hasPrefix("mcp_"): .connector
         default: .other
         }
     }
@@ -320,16 +363,18 @@ nonisolated enum NowContent {
     /// One call, in a few words: "Reading a file", "Running a command", "Using Google Slides".
     static func doing(_ tool: String) -> String {
         switch tool {
-        case "Bash": return "Running a command"
-        case "Read": return "Reading a file"
-        case "Glob", "Grep", "LS": return "Searching the files"
-        case "Edit", "MultiEdit", "NotebookEdit": return "Editing a file"
-        case "Write": return "Writing a file"
-        case "Agent", "Task": return "A subagent is running"
-        case "Skill": return "Loading a skill"
+        case "Bash", "run_command": return "Running a command"
+        case "manage_task": return "Checking a background task"
+        case "Read", "read_file", "view_file": return "Reading a file"
+        case "Glob", "Grep", "LS", "grep_search", "find_by_name", "list_dir": return "Searching the files"
+        case "Edit", "MultiEdit", "NotebookEdit", "edit_file", "replace_file_content", "multi_replace_file_content": return "Editing a file"
+        case "Write", "write_file": return "Writing a file"
+        case "Agent", "Task", "invoke_subagent", "run_workflow": return "A subagent is running"
+        case "Skill", "search_marketplace": return "Loading a skill"
         case "ToolSearch": return "Looking for a tool"
-        case "WebFetch": return "Reading a web page"
-        case "WebSearch": return "Searching the web"
+        case "WebFetch", "read_url_content": return "Reading a web page"
+        case "WebSearch", "search_web": return "Searching the web"
+        case "update_focus", "update_steps": return "Updating progress"
         default: break
         }
         if tool.hasPrefix("mcp__") {
@@ -406,6 +451,7 @@ nonisolated enum NowContent {
             case "claude-vscode": parts.append("VS Code")
             case "cli": parts.append("terminal")
             case "claude-desktop", "claude-desktop-3p", "local-agent": parts.append("desktop app")
+            case "antigravity": break // HarnessBadge already names Antigravity beside it
             default: parts.append(entry)
             }
         }
@@ -426,6 +472,17 @@ nonisolated enum NowContent {
     /// The cache at `now`: how full the bar is, what it says, and what is at stake.
     static func cache(_ cache: NowReport.Cache, now: Date, lead: Int) -> (level: CacheLevel, fraction: Double, text: String, note: String) {
         let context = Format.tokens(cache.contextTokens) + " context"
+        let read = "\(Int((cache.hitRatio * 100).rounded()))% from cache"
+        if cache.implicit == true {
+            guard let expires = cache.expiresAt, cache.ttlSeconds > 0 else {
+                return (.warm, 0.5, "Implicit cache · soft ~1h window", read + " · " + context)
+            }
+            let left = expires.timeIntervalSince(now)
+            if left <= 0 {
+                return (.cold, 0, "Implicit cache · idle \(elapsed(from: expires, to: now))", context)
+            }
+            return (.warm, min(1, left / Double(cache.ttlSeconds)), "Implicit cache · ~\(elapsed(from: now, to: expires))", read + " · " + context)
+        }
         guard let expires = cache.expiresAt, cache.ttlSeconds > 0 else {
             return (.unknown, 0, "Cache: lifetime not known", context)
         }
@@ -435,11 +492,17 @@ nonisolated enum NowContent {
         }
         let level: CacheLevel = left <= Double(lead) * 60 ? .soon : .warm
         // "100% read" alone did not say from where; of what (the last request's input) is in the tooltip.
-        let read = "\(Int((cache.hitRatio * 100).rounded()))% from cache"
         return (level, min(1, left / Double(cache.ttlSeconds)), "Warm for \(elapsed(from: now, to: expires))", read + " · " + context)
     }
 
     static func cacheHelp(_ cache: NowReport.Cache) -> String {
+        if cache.implicit == true {
+            return [
+                "Gemini uses server-side implicit prompt caching: matching context prefixes are served at the cached read rate with zero cache-creation write surcharge.",
+                "The last request read \(Format.tokens(cache.readTokens)) tokens from the implicit cache and sent \(Format.tokens(cache.uncachedTokens)) uncached (\(Int((cache.hitRatio * 100).rounded()))% hit).",
+                "Implicit caches typically stay warm across ~1 hour of idle time, though expiry is server-managed rather than a guaranteed countdown."
+            ].joined(separator: "\n")
+        }
         var lines = ["\(Int((cache.hitRatio * 100).rounded()))% from cache: of everything the last request sent to the model, that much was read from the prompt cache at a fraction of the price. The context is all of it: what the next prompt pays for in full once the cache is gone.", "The last request read \(Format.tokens(cache.readTokens)) tokens from the prompt cache, wrote \(Format.tokens(cache.writtenTokens)) to it and sent \(Format.tokens(cache.uncachedTokens)) uncached."]
         if let expires = cache.expiresAt {
             lines.append("It was sent at \(cache.lastRequestAt.formatted(date: .omitted, time: .standard)) and wrote entries that live \(cache.ttlSeconds >= 3600 ? "an hour" : "five minutes"), so the cache lasts until \(expires.formatted(date: .omitted, time: .standard)). Every request pushes that back.")

@@ -182,7 +182,52 @@ var editors = map[string]string{
 
 func isEditor(app string) bool {
 	_, ok := editors[app]
-	return ok || strings.HasPrefix(app, "Code")
+	return ok || strings.HasPrefix(app, "Code") || app == "Antigravity"
+}
+
+// antigravityHost points at Antigravity.app when installed (or overridden via
+// override / $ANTIGRAVITY_APP_PATH), naming the conversation's workspace folder
+// so Open in Antigravity raises it.
+func antigravityHost(cwd string, cwds []string, override string) *Host {
+	var candidates []string
+	if override != "" {
+		candidates = append(candidates, override)
+	}
+	if env := os.Getenv("ANTIGRAVITY_APP_PATH"); env != "" {
+		candidates = append(candidates, env)
+	}
+	candidates = append(candidates, "/Applications/Antigravity.app")
+	if home, err := os.UserHomeDir(); err == nil {
+		candidates = append(candidates, filepath.Join(home, "Applications", "Antigravity.app"))
+	}
+	appPath := ""
+	for _, p := range candidates {
+		if st, err := os.Stat(p); err == nil && st.IsDir() {
+			appPath = p
+			break
+		}
+	}
+	if appPath == "" {
+		return nil
+	}
+	var folders []string
+	if len(cwds) > 0 {
+		folders = append([]string(nil), cwds...)
+	} else if cwd != "" {
+		folders = []string{cwd}
+	}
+	open := cwd
+	if open == "" && len(folders) > 0 {
+		open = folders[0]
+	}
+	return &Host{
+		Kind:    "editor",
+		App:     "Antigravity",
+		AppPath: appPath,
+		Open:    open,
+		Folders: folders,
+		Sure:    true,
+	}
 }
 
 func readLocks(dir string, alive func(int) bool) []lock {

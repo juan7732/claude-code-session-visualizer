@@ -179,6 +179,8 @@ final class CompareState {
 final class StatsState {
     /// The slug of the project every board is narrowed to; nil for all.
     var project: String?
+    /// Harness filter: All, Claude, or Antigravity.
+    var harness = HarnessFilter.all
     /// The day of the calendar whose numbers are shown ("2026-11-07").
     var day: String?
     var sort = StatsColumn.lastActive
@@ -201,7 +203,7 @@ enum StatsColumn: String, CaseIterable, Identifiable {
         case .subagents: "Sub"
         case .output: "Output"
         case .cache: "Cache"
-        case .cost: "Cost"
+        case .cost: "API eq."
         }
     }
     /// Words read from the start; numbers line up at the end.
@@ -257,10 +259,12 @@ final class SearchState {
     var kind = ""
     /// "" for keyword, "meaning" for what the text says, "hybrid" for both (meaning first).
     var mode = ""
+    /// Harness filter: All, Claude, or Antigravity.
+    var harness = HarnessFilter.all
     /// Every hit for the query, and the ones of the chosen kind.
     var all: [SearchHit] = []
     var hits: [SearchHit] = []
-    /// The mode and query `all` belongs to.
+    /// The mode, harness and query `all` belongs to.
     var allFor = ""
     /// The stamp of the search the hits belong to.
     var searched = ""
@@ -276,7 +280,10 @@ final class SearchState {
     var focusRequests = 0
 
     /// What is being asked for now: a search is current when `searched` equals it.
-    var stamp: String { mode + "\n" + query.trimmingCharacters(in: .whitespaces) + "\n" + kind }
+    var stamp: String {
+        let base = mode + "\n" + query.trimmingCharacters(in: .whitespaces) + "\n" + kind
+        return harness == .all ? base : base + "\n" + harness.rawValue
+    }
 
     /// Folds every session to its line, or shows every hit. The cursor stays on its session.
     func setAllFolded(_ fold: Bool) {
@@ -538,9 +545,11 @@ final class WindowState {
         if scroll { transcript.scrollTarget = model.itemID(for: key) }
     }
 
-    /// The directory Claude Code was started in; nil shows every project.
+    /// The directory Claude Code or Antigravity was started in; nil shows every project.
     var filterProject: String?
     var filterTag: String?
+    var filterHarness = HarnessFilter.all
+    var nowHarness = HarnessFilter.all
 
     var sessionID: String? {
         if case .session(let id) = page { id } else { nil }
@@ -559,7 +568,7 @@ final class WindowState {
 
     /// The rows of the Sessions page: filtered, pinned first, then by the chosen order.
     func rows(in store: AppStore, sort: SessionSort) -> [SessionSummary] {
-        var rows = store.sessions
+        var rows = store.sessions.filter { filterHarness.matches($0.harness) }
         if let filterProject { rows = rows.filter { $0.cwd == filterProject } }
         if let filterTag { rows = rows.filter { store.annotation($0.id).tags.contains(filterTag) } }
         func key(_ r: SessionSummary) -> Double {
@@ -567,7 +576,7 @@ final class WindowState {
             case .newest: r.lastAt.timeIntervalSince1970
             case .turns: Double(r.turns)
             case .output: Double(r.usage.outputTokens)
-            case .cost: r.claudeCodeCostUsd ?? -1
+            case .cost: r.costUsd ?? ((r.unknownCostModels ?? []).isEmpty ? r.claudeCodeCostUsd : nil) ?? -1
             }
         }
         return rows.sorted { a, b in
@@ -582,7 +591,7 @@ final class WindowState {
     func projects(in store: AppStore) -> [(cwd: String, count: Int)] {
         var counts: [String: Int] = [:]
         var order: [String] = []
-        for row in store.sessions.sorted(by: { $0.lastAt > $1.lastAt }) {
+        for row in store.sessions.filter({ filterHarness.matches($0.harness) }).sorted(by: { $0.lastAt > $1.lastAt }) {
             guard let cwd = row.cwd else { continue }
             if counts[cwd] == nil { order.append(cwd) }
             counts[cwd, default: 0] += 1

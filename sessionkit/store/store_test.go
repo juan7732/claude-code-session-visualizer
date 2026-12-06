@@ -45,8 +45,8 @@ PRAGMA user_version = 1;`
 		t.Fatalf("after migration: version=%d segments=%d row schema=%d", version, segs, schema)
 	}
 	row, err := st.Session("s1")
-	if err != nil || row == nil || row.Schema != 1 {
-		t.Fatalf("row = %+v %v (schema 1 rows must be re-indexed by archive)", row, err)
+	if err != nil || row == nil || row.Schema != 1 || row.Harness != "claude" {
+		t.Fatalf("row = %+v %v (schema 1 rows must be re-indexed by archive and default harness to claude)", row, err)
 	}
 }
 
@@ -125,10 +125,11 @@ func TestMigrateFromV4KeepsEverything(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Schema 4 is the latest schema without what v5 added.
+	// Schema 4 is the latest schema without what v5..v9 added.
 	v4 := strings.Replace(strings.TrimSuffix(schemaLatest, schemaVectors+schemaFiles+schemaPrimitives), "text    TEXT NOT NULL,\n  chunked INTEGER NOT NULL DEFAULT 0  -- 1 once its chunks are written (possibly none: nothing worth a vector)\n", "text    TEXT NOT NULL\n", 1)
-	if strings.Contains(v4, "chunked") || strings.Contains(v4, "vectors") || strings.Contains(v4, "files(") {
-		t.Fatal("the test's schema 4 still has schema 5 in it")
+	v4 = strings.Replace(v4, "  harness        TEXT NOT NULL DEFAULT 'claude',\n", "", 1)
+	if strings.Contains(v4, "chunked") || strings.Contains(v4, "vectors") || strings.Contains(v4, "files(") || strings.Contains(v4, "harness") {
+		t.Fatal("the test's schema 4 still has schema 5+ in it")
 	}
 	if _, err := db.Exec(v4 + `
 INSERT INTO sessions(id, project, source_path, source_size, source_mtime, summary, indexed_at, schema) VALUES('s1','p','/x',1,1,'{}','now',4);

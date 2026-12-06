@@ -41,6 +41,11 @@ type Totals struct {
 	Compactions  int `json:"compactions"`
 	Images       int `json:"images"`
 	APIErrors    int `json:"api_errors"`
+	// APICostUSD is skit's pricing-table API-equivalent figure, summed over PricedSessions.
+	APICostUSD          *float64 `json:"cost_usd,omitempty"`
+	CacheSavedUSD       *float64 `json:"cache_saved_usd,omitempty"`
+	PricedSessions      int      `json:"priced_sessions"`
+	UnknownCostSessions int      `json:"unknown_cost_sessions"`
 	// CostUSD is Claude Code's own figure, over the sessions that recorded one.
 	CostUSD      float64 `json:"claude_code_cost_usd"`
 	CostSessions int     `json:"sessions_with_cost"`
@@ -57,6 +62,24 @@ func (t *Totals) add(s Summary) {
 	t.Compactions += s.Compactions
 	t.Images += s.Images
 	t.APIErrors += s.APIErrors
+	if s.CostUSD != nil {
+		v := *s.CostUSD
+		if t.APICostUSD != nil {
+			v += *t.APICostUSD
+		}
+		t.APICostUSD = &v
+		t.PricedSessions++
+	}
+	if s.CacheSavedUSD != nil {
+		sv := *s.CacheSavedUSD
+		if t.CacheSavedUSD != nil {
+			sv += *t.CacheSavedUSD
+		}
+		t.CacheSavedUSD = &sv
+	}
+	if len(s.UnknownCostModels) > 0 {
+		t.UnknownCostSessions++
+	}
 	if s.ClaudeCodeCostUSD != nil {
 		t.CostUSD += *s.ClaudeCodeCostUSD
 		t.CostSessions++

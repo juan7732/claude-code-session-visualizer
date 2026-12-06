@@ -96,24 +96,31 @@ public struct SkitClient: Sendable {
     public func routes() async throws -> RouteList { try await get("/v0") }
     public func status() async throws -> EngineStatus { try await get("/v0/status") }
 
-    public func sessions(project: String? = nil, limit: Int? = nil) async throws -> [SessionSummary] {
+    public func sessions(project: String? = nil, harness: String? = nil, limit: Int? = nil) async throws -> [SessionSummary] {
         var query: [String] = []
         if let project, !project.isEmpty { query.append("project=" + Self.escape(project)) }
+        if let harness, !harness.isEmpty { query.append("harness=" + Self.escape(harness)) }
         if let limit { query.append("limit=\(limit)") }
         return try await get("/v0/sessions" + (query.isEmpty ? "" : "?" + query.joined(separator: "&")))
     }
 
-    /// Every session added up, or the sessions of one project (its slug, exactly).
-    public func overview(project slug: String? = nil) async throws -> Overview {
-        try await get("/v0/overview" + (slug.map { "?slug=" + Self.escape($0) } ?? ""))
+    /// Every session added up, or the sessions of one project (its slug, exactly) and/or harness.
+    public func overview(project slug: String? = nil, harness: String? = nil) async throws -> Overview {
+        var query: [String] = []
+        if let slug, !slug.isEmpty { query.append("slug=" + Self.escape(slug)) }
+        if let harness, !harness.isEmpty { query.append("harness=" + Self.escape(harness)) }
+        return try await get("/v0/overview" + (query.isEmpty ? "" : "?" + query.joined(separator: "&")))
     }
 
     /// How Claude Code is configured on this Mac: settings by layer, experiments, flags, projects, memory, skills.
     public func claude() async throws -> ClaudeSnapshot { try await get("/v0/claude") }
 
     /// The sessions at work in the last `minutes` (nil: the engine's hour) and what each is doing now.
-    public func now(minutes: Int? = nil) async throws -> NowReport {
-        try await get("/v0/now" + (minutes.map { "?minutes=\($0)" } ?? ""))
+    public func now(minutes: Int? = nil, harness: String? = nil) async throws -> NowReport {
+        var query: [String] = []
+        if let minutes { query.append("minutes=\(minutes)") }
+        if let harness, !harness.isEmpty { query.append("harness=" + Self.escape(harness)) }
+        return try await get("/v0/now" + (query.isEmpty ? "" : "?" + query.joined(separator: "&")))
     }
 
     /// What Claude Code is extended with and how much it is used, over the last `days` days (nil: every session kept).
@@ -182,9 +189,10 @@ public struct SkitClient: Sendable {
     /// Search across every archived session or inside one. `kind` narrows to
     /// prompt, assistant, thinking, tool_use or tool_result; `mode` is "keyword"
     /// (the default) or "meaning".
-    public func search(_ query: String, session: String? = nil, kind: String? = nil, mode: String? = nil, limit: Int = 200) async throws -> [SearchHit] {
+    public func search(_ query: String, session: String? = nil, harness: String? = nil, kind: String? = nil, mode: String? = nil, limit: Int = 200) async throws -> [SearchHit] {
         var parts = ["q=" + Self.escape(query), "limit=\(limit)"]
         if let session { parts.append("session=" + Self.escape(session)) }
+        if let harness, !harness.isEmpty { parts.append("harness=" + Self.escape(harness)) }
         if let kind, !kind.isEmpty { parts.append("kind=" + Self.escape(kind)) }
         if let mode, !mode.isEmpty { parts.append("mode=" + Self.escape(mode)) }
         return try await get("/v0/search?" + parts.joined(separator: "&"))

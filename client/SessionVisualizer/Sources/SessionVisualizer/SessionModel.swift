@@ -54,13 +54,17 @@ nonisolated enum ToolFamily: Sendable {
 
     init(toolName name: String) {
         switch name {
-        case "Agent", "Task": self = .agent
-        case "Bash": self = .shell
-        case "Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "LS", "NotebookEdit": self = .file
-        case "Skill", "ToolSearch": self = .skill
-        case "TaskStop", "TaskOutput", "SubagentHandback", "SendMessage", "ScheduleWakeup", "AskUserQuestion": self = .control
-        case _ where name.hasPrefix("Web"): self = .web
-        case _ where name.hasPrefix("mcp__"): self = .connector
+        case "Agent", "Task", "invoke_subagent", "run_workflow", "swarm": self = .agent
+        case "Bash", "run_command": self = .shell
+        case "Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "LS", "NotebookEdit",
+             "read_file", "write_file", "edit_file", "view_file", "list_dir", "grep_search", "find_by_name",
+             "replace_file_content", "multi_replace_file_content": self = .file
+        case "Skill", "ToolSearch", "search_marketplace": self = .skill
+        case "TaskStop", "TaskOutput", "SubagentHandback", "SendMessage", "ScheduleWakeup", "AskUserQuestion",
+             "manage_task", "update_focus", "update_steps", "ask_question", "ask_custom_permission", "schedule",
+             "send_message", "post_message", "read_board", "swarm_wait": self = .control
+        case _ where name.hasPrefix("Web"), "search_web", "read_url_content": self = .web
+        case _ where name.hasPrefix("mcp__"), _ where name.hasPrefix("mcp_"): self = .connector
         default: self = .other
         }
     }
@@ -93,15 +97,16 @@ nonisolated extension ToolCall {
 
     /// What the call was for, in the model's own words when it gave a description.
     var label: String {
-        input?.firstString("description", "file_path", "pattern", "query", "url", "command", "prompt", "path", "skill")
+        input?.firstString("description", "toolSummary", "focus", "Role", "file_path", "Path", "TargetFile", "pattern", "Query", "query", "url", "Url", "command", "CommandLine", "prompt", "Task", "path", "skill", "TypeName")
             ?? (input.map { $0 == .object([:]) ? "" : $0.pretty.replacingOccurrences(of: "\n", with: " ") } ?? "")
     }
 
     /// The part of the input worth reading in full: the command, the path, the prompt.
     var inputText: String {
-        let body = input?.firstString("command", "prompt", "file_path", "query", "url") ?? input?.pretty ?? ""
-        if let description = input?["description"]?.string, !description.isEmpty, description != body {
-            return description + "\n\n" + body
+        let body = input?.firstString("command", "CommandLine", "prompt", "Task", "file_path", "Path", "query", "Query", "url", "Url", "focus") ?? input?.pretty ?? ""
+        let desc = input?.firstString("description", "toolSummary", "Role")
+        if let desc, !desc.isEmpty, desc != body {
+            return desc + "\n\n" + body
         }
         return body
     }

@@ -63,7 +63,7 @@ read out; memory files are listed, never printed.`,
 			if days > 0 {
 				opt.Since = time.Now().AddDate(0, 0, -days)
 			}
-			dir, err := catalog.Dir()
+			dir, agDir, cfgDir, err := catalog.Dirs()
 			if err != nil {
 				return err
 			}
@@ -72,7 +72,9 @@ read out; memory files are listed, never printed.`,
 				return err
 			}
 			defer a.Close()
-			rep, err := primitives.Read(a.Store, primitives.Places{ClaudeDir: dir, Managed: primitives.ManagedDir, Dirs: roots}, opt)
+			rep, err := primitives.Read(a.Store, primitives.Places{
+				ClaudeDir: dir, GeminiConfigDir: cfgDir, AntigravityDir: agDir, Managed: primitives.ManagedDir, Dirs: roots,
+			}, opt)
 			if err != nil {
 				return err
 			}

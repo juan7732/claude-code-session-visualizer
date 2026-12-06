@@ -125,6 +125,11 @@ final class AppStore {
     var nowMinutes = 60
     /// The reminders before a session's prompt cache expires.
     let reminders = CacheReminders()
+    /// Current rendered state for the macOS menu bar item (`MenuBarExtra` label).
+    /// Driven by `AppStore` rather than `SwiftUI.TimelineView` because `MenuBarExtraHost`'s
+    /// `ViewGraphDelegate.requestUpdate(after:)` ignores future delays and synchronously
+    /// re-enqueues button updates inside `UpdateGroup.dispatchActions()`, hanging launch.
+    private(set) var menuBarLabel = MenuBarNowContent.LabelState(symbol: "bolt", text: nil, urgent: false)
     /// A reload the person asked for is under way.
     private(set) var reloading = false
     /// What Claude Code is extended with and its use, by the days counted (0 for every session kept).
@@ -153,7 +158,10 @@ final class AppStore {
     @ObservationIgnored private var connecting: Task<Void, Never>?
     /// The windows that are open. They are asked what they show (`shownSessions`); the store does not keep them alive.
     @ObservationIgnored private var windows: [WeakWindow] = []
+    /// Target page when the menu bar item opens a fresh main window.
+    @ObservationIgnored var pendingMainPage: Page?
     @ObservationIgnored private var poll: Task<Void, Never>?
+    @ObservationIgnored private var menuBarLoop: Task<Void, Never>?
     @ObservationIgnored private var advised = false
 
     private struct WeakWindow {
@@ -311,6 +319,7 @@ final class AppStore {
             }
         }
         if self.annotations != notes { self.annotations = notes }
+        refreshMenuBarLabel()
     }
 
     /// Reloads the list while the app is open; sessions keep changing under it.
@@ -390,6 +399,29 @@ final class AppStore {
         }
     }
 
+    var hasOpenWindow: Bool {
+        windows.contains { $0.window != nil }
+    }
+
+    @discardableResult
+    func showNowInExistingWindow() -> Bool {
+        guard let window = windows.compactMap(\.window).first else { return false }
+        window.go(to: .now)
+        return true
+    }
+
+    @discardableResult
+    func openSessionInExistingWindow(_ id: String) -> Bool {
+        guard let window = windows.compactMap(\.window).first else { return false }
+        window.open(session: id, view: .summary)
+        return true
+    }
+
+    func consumePendingMainPage() -> Page? {
+        defer { pendingMainPage = nil }
+        return pendingMainPage
+    }
+
     /// The sessions some window is drawing from at this moment.
     private func shownSessions() -> Set<String> {
         Set(windows.compactMap(\.window).flatMap(\.shownSessions))
@@ -399,9 +431,23 @@ final class AppStore {
 
     func session(_ id: String) -> SessionSummary? { sessionsByID[id] }
 
-    func isLive(_ id: String) -> Bool { liveIDs.contains(id) }
+    func isLive(_ id: String) -> Bool {
+        if liveIDs.contains(id) { return true }
+        if case .loaded(let report) = now {
+            return report.sessions.contains { $0.id == id && $0.running && ($0.state == .model || $0.state == .tool || $0.state == .blocked || $0.state == .background) }
+        }
+        return false
+    }
 
-    var liveCount: Int { sessions.filter { liveIDs.contains($0.id) }.count }
+    var liveCount: Int {
+        var active = Set(sessions.filter { liveIDs.contains($0.id) }.map(\.id))
+        if case .loaded(let report) = now {
+            for s in report.sessions where s.running && (s.state == .model || s.state == .tool || s.state == .blocked || s.state == .background) {
+                active.insert(s.id)
+            }
+        }
+        return active.count
+    }
 
     func annotation(_ id: String) -> Annotation { annotations[id] ?? Annotation() }
 
@@ -525,12 +571,18 @@ final class AppStore {
         await keep(\.compactionDetails, id, index) { try await client.compaction(session: id, index) }
     }
 
+    nonisolated static func overviewKey(project slug: String?, harness: String? = nil) -> String {
+        let h = harness ?? ""
+        let p = slug ?? ""
+        return h.isEmpty ? p : "\(h)\n\(p)"
+    }
+
     /// The overview is asked for again each time the Stats page shows: sessions keep changing.
-    func loadOverview(project slug: String?) async {
-        let key = slug ?? ""
+    func loadOverview(project slug: String?, harness: String? = nil) async {
+        let key = Self.overviewKey(project: slug, harness: harness)
         if overviews[key] == nil { overviews[key] = .loading }
         do {
-            overviews[key] = .loaded(try await client.overview(project: slug))
+            overviews[key] = .loaded(try await client.overview(project: slug, harness: harness))
         } catch {
             overviews[key] = .failed("\(error)")
         }
@@ -542,10 +594,62 @@ final class AppStore {
         do {
             let report = try await poller.now(minutes: nowMinutes == 60 ? nil : nowMinutes)
             if now != .loaded(report) { now = .loaded(report) }
-            reminders.sync(report)
+            let referenceNow = Snapshot.active ? report.at : Date()
+            reminders.sync(report, now: referenceNow)
+            refreshMenuBarLabel(now: referenceNow)
         } catch {
             if case .loaded = now {} else { now = .failed("\(error)") }
         }
+    }
+
+    /// Recomputes the menu bar label and assigns `menuBarLabel` only when it actually changed.
+    func refreshMenuBarLabel(now currentDate: Date = Date(), lead: Int = CacheReminders.lead) {
+        let report: NowReport? = if case .loaded(let loaded) = self.now { loaded } else { nil }
+        let next = MenuBarNowContent.label(report: report, liveCount: liveCount, now: currentDate, lead: lead)
+        if menuBarLabel != next {
+            menuBarLabel = next
+        }
+    }
+
+    private func menuBarNeedsOneSecondTick(now currentDate: Date = Date()) -> Bool {
+        guard case .loaded(let report) = self.now,
+              let soonest = MenuBarNowContent.soonestWarmCache(in: report.sessions, now: currentDate)
+        else { return false }
+        return soonest.secondsLeft <= 65
+    }
+
+    /// Keeps the menu bar countdown and headless `Now` polling current without putting
+    /// `TimelineView` or `.task` inside `MenuBarExtra`'s `label:` (`MenuBarExtraHost`).
+    func startMenuBarLoop(defaults: UserDefaults = .standard) {
+        guard menuBarLoop == nil, !Snapshot.keepsNothing else { return }
+        menuBarLoop = Task { [weak self] in
+            var lastPoll: ContinuousClock.Instant?
+            while !Task.isCancelled {
+                guard let self else { return }
+                let menuEnabled = defaults.object(forKey: SettingsKey.nowMenuBar) as? Bool ?? true
+                let onboarded = defaults.integer(forKey: SettingsKey.onboardingSeen) >= Onboarding.version
+                if menuEnabled && onboarded {
+                    let shouldPoll = lastPoll.map { ContinuousClock.now - $0 >= .seconds(10) } ?? true
+                    if shouldPoll {
+                        if self.engine != .ready {
+                            await self.connect()
+                        }
+                        if self.engine == .ready, self.now == nil || !self.hasOpenWindow {
+                            await self.loadNow()
+                        }
+                        lastPoll = .now
+                    }
+                    self.refreshMenuBarLabel(now: Date(), lead: CacheReminders.lead(in: defaults))
+                }
+                let step: Duration = (menuEnabled && onboarded && self.menuBarNeedsOneSecondTick()) ? .seconds(1) : .seconds(5)
+                try? await Task.sleep(for: step)
+            }
+        }
+    }
+
+    func stopMenuBarLoop() {
+        menuBarLoop?.cancel()
+        menuBarLoop = nil
     }
 
     /// The session at work with this id, when the last look saw it.
@@ -597,7 +701,14 @@ final class AppStore {
         case .compare:
             for id in compare { await reloadModel(id) }
         case .stats:
-            for key in overviews.keys { await loadOverview(project: key.isEmpty ? nil : key) }
+            for key in overviews.keys {
+                if key.contains("\n") {
+                    let parts = key.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+                    await loadOverview(project: parts[1].isEmpty ? nil : parts[1], harness: parts[0].isEmpty ? nil : parts[0])
+                } else {
+                    await loadOverview(project: key.isEmpty ? nil : key)
+                }
+            }
         case .primitives:
             for key in primitives.keys { await loadPrimitives(days: key == 0 ? nil : key) }
         case .claude:
@@ -687,9 +798,9 @@ final class AppStore {
     }
 
     /// Search across every archived session. A failure is its reason, in words.
-    func search(_ query: String, kind: String? = nil, mode: String? = nil) async -> Result<[SearchHit], SkitError> {
+    func search(_ query: String, harness: String? = nil, kind: String? = nil, mode: String? = nil) async -> Result<[SearchHit], SkitError> {
         do {
-            return .success(try await client.search(query, kind: kind, mode: mode, limit: 400))
+            return .success(try await client.search(query, harness: harness, kind: kind, mode: mode, limit: 400))
         } catch let error as SkitError {
             return .failure(error)
         } catch {

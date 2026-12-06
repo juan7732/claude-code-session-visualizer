@@ -17,6 +17,7 @@ import (
 
 func newNow() *cobra.Command {
 	var minutes int
+	var harness string
 	cmd := &cobra.Command{
 		Use:   "now",
 		Short: "Sessions at work: what each is doing at this moment, and how long its prompt cache will last",
@@ -46,7 +47,7 @@ has been running for a while.`,
 			if err != nil {
 				return err
 			}
-			opt := now.Options{Window: time.Duration(minutes) * time.Minute}
+			opt := now.Options{Window: time.Duration(minutes) * time.Minute, Harness: harness}
 			// The index names sessions Claude Code has not titled in the tail; it is not needed otherwise.
 			if a, err := archive.Open(); err == nil {
 				defer a.Close()
@@ -64,6 +65,7 @@ has been running for a while.`,
 		},
 	}
 	cmd.Flags().IntVar(&minutes, "minutes", int(now.DefaultWindow/time.Minute), "how far back a session must have done something")
+	cmd.Flags().StringVar(&harness, "harness", "", "only sessions from this harness: claude or antigravity")
 	return cmd
 }
 
@@ -134,17 +136,30 @@ func printNow(w io.Writer, rep *now.Report) {
 			}
 			fmt.Fprintf(w, "  %s\n", line)
 		}
+		if s.Focus != "" && (s.State == now.StateModel || s.State == now.StateTool || s.State == now.StateBlocked || s.State == now.StateBackground) {
+			fmt.Fprintf(w, "  focus  %s\n", truncate(s.Focus, 100))
+		}
 		if c := s.Cache; c != nil {
-			line := fmt.Sprintf("cache  %.0f%% of the last request read from it · context %s", c.HitRatio*100, stats.FormatTokens(c.ContextTokens))
-			switch {
-			case c.ExpiresAt == nil:
-				line += " · lifetime not known"
-			case c.SecondsLeft > 0:
-				line += fmt.Sprintf(" · expires in %s (at %s)", stats.FormatDuration(time.Duration(c.SecondsLeft)*time.Second), c.ExpiresAt.Local().Format("15:04"))
-			default:
-				line += " · expired " + ago(*c.ExpiresAt) + " ago"
+			if c.Implicit {
+				line := fmt.Sprintf("cache  implicit · %.0f%% of the last request read from it · context %s", c.HitRatio*100, stats.FormatTokens(c.ContextTokens))
+				if c.SecondsLeft > 0 {
+					line += fmt.Sprintf(" · ~%s window left", stats.FormatDuration(time.Duration(c.SecondsLeft)*time.Second))
+				} else {
+					line += " · idle past ~1h window"
+				}
+				fmt.Fprintf(w, "  %s\n", line)
+			} else {
+				line := fmt.Sprintf("cache  %.0f%% of the last request read from it · context %s", c.HitRatio*100, stats.FormatTokens(c.ContextTokens))
+				switch {
+				case c.ExpiresAt == nil:
+					line += " · lifetime not known"
+				case c.SecondsLeft > 0:
+					line += fmt.Sprintf(" · expires in %s (at %s)", stats.FormatDuration(time.Duration(c.SecondsLeft)*time.Second), c.ExpiresAt.Local().Format("15:04"))
+				default:
+					line += " · expired " + ago(*c.ExpiresAt) + " ago"
+				}
+				fmt.Fprintf(w, "  %s\n", line)
 			}
-			fmt.Fprintf(w, "  %s\n", line)
 		}
 		if s.Said != "" && (s.State == now.StateYou || s.State == now.StateClosed || s.State == now.StateBackground) {
 			fmt.Fprintf(w, "  said   %s\n", truncate(s.Said, 100))

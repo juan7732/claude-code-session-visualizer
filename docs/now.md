@@ -115,9 +115,33 @@ until the reminder time, amber inside it, grey with "the next prompt pays for 51
 first, in the order their processes started, so cards do not trade places as sessions take turns writing; closed ones
 follow, the latest first. The window is an hour, four hours or a day.
 
-**Reminders.** A card's bell asks for one notification when that session's cache has five minutes left (2, 5, 10 or 15:
-Settings › General › Now). The app keeps one pending notification per session and moves it each time the engine reports
-a later end. Notifications need the installed app; run from the build directory the bell only marks the card.
+**Reminders.** On by default (Settings › General › Now: "Remind me before a warm prompt cache expires"). Every session
+in the window with a live warm cache is armed automatically for one notification when its cache has five minutes left
+(2, 5, 10 or 15: Settings › General › Now), and moves that notification each time the engine reports a later end. A
+card's bell mutes or unmutes that session when default reminders are on, and opts in per card when default reminders are
+off. Notification permission is requested on launch once onboarding has been seen (and when enabling reminders in
+Settings or on a card). Notifications are delivered as `.timeSensitive`, and when a warm cache enters its lead window
+the app also bounces its Dock icon and plays the alert sound so Focus or ad-hoc signing cannot silence it. System
+notifications need the installed app; run from the build directory, the Dock bounce and sound still alert while the app
+is open.
+
+**Menu bar timer.** Enabled by default (Settings › General › Now: "Show active sessions and cache timer in the menu
+bar", and hidden during snapshots and exercises). The menu bar item shows a compact live countdown of the
+soonest-expiring warm prompt cache (for example `4m` or `48m`), or the active session count when no warm cache is
+ticking. Clicking it opens a window popover listing active sessions and closed sessions whose cache is still warm, with
+each session's title and project, live state badge, remaining cache bar and countdown, bell toggle, `Keep Warm…`,
+`Open in VS Code` / `Show Terminal`, and a button to bring the main `SessionVisualizer` window forward on `Now`.
+
+**Keep Warm.** Clicking `Keep Warm…` on a card or in the menu bar popover opens an inline composer pre-filled with
+`"I need a little bit more time to review this"`. The text is editable and is never sent automatically; it acts only
+when the person clicks the confirmation button:
+
+- When the session is `closed` and the `claude` CLI is available (`~/.local/bin/claude`, `/opt/homebrew/bin/claude`,
+  `/usr/local/bin/claude`, or `PATH`), `Send via Claude CLI` runs `claude --resume <id> -p <message>` in the session's
+  `cwd` and refreshes `Now` when it finishes.
+- When a live editor or terminal already holds the session open (where external `--resume` cannot append in place) or
+  `claude` is not installed, `Copy & Open in <Host>` (or `Copy Message` when there is no host) copies the edited message
+  to the clipboard and brings the host window forward via `HostOpener` so the person can paste and press Return.
 
 **Refresh (⌘R)**, by the back and forward arrows, on every page: the sessions, and whatever the page in front shows,
 read again. The app reads a session once when it is opened; the button carries a dot when the session in front has moved

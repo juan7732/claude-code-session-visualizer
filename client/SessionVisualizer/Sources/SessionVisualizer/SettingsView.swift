@@ -17,10 +17,13 @@ struct SettingsView: View {
 }
 
 private struct GeneralSettings: View {
+    @Environment(AppStore.self) private var store
     @AppStorage(SettingsKey.oled) private var oled = false
     @AppStorage(SettingsKey.sidebar) private var sidebar = true
     @AppStorage(SettingsKey.fileOpener) private var chosen: String?
+    @AppStorage(SettingsKey.nowRemindByDefault) private var remindByDefault = true
     @AppStorage(SettingsKey.nowReminderMinutes) private var reminderMinutes = 5
+    @AppStorage(SettingsKey.nowMenuBar) private var nowMenuBar = true
     @AppStorage(SettingsKey.keepRecentSearches) private var keepsRecent = true
     @AppStorage(SettingsKey.recentSearches) private var recent = ""
 
@@ -42,11 +45,27 @@ private struct GeneralSettings: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("Now") {
+                Toggle("Remind me before a warm prompt cache expires", isOn: $remindByDefault)
+                    .onChange(of: remindByDefault) { _, enabled in
+                        if enabled { store.reminders.requestAuthorization() }
+                        if case .loaded(let report) = store.now { store.reminders.sync(report) }
+                    }
                 Picker("Remind me when a cache has", selection: $reminderMinutes) {
                     ForEach([2, 5, 10, 15], id: \.self) { Text("\($0) minutes left").tag($0) }
                 }
-                Text("For the sessions whose bell is on, on the Now page. After a session's prompt cache expires, its next prompt pays for the whole context again.")
+                .onChange(of: reminderMinutes) { _, minutes in
+                    if case .loaded(let report) = store.now { store.reminders.sync(report) }
+                    store.refreshMenuBarLabel(lead: minutes)
+                }
+                Text("Sessions with a warm cache are armed automatically when default reminders are on, and can be muted individually on the Now page. After a session's prompt cache expires, its next prompt pays for the whole context again.")
                     .font(.footnote).foregroundStyle(.secondary)
+                Toggle("Show active sessions and cache timer in the menu bar", isOn: $nowMenuBar)
+                    .onChange(of: nowMenuBar) { _, enabled in
+                        if enabled {
+                            store.refreshMenuBarLabel()
+                            Task { await store.loadNow() }
+                        }
+                    }
             }
             Section("Search") {
                 Toggle("Remember recent searches", isOn: $keepsRecent)

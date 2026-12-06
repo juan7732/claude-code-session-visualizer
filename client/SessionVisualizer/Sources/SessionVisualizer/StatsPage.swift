@@ -13,11 +13,16 @@ struct StatsPage: View {
 
     var body: some View {
         let state = window.stats
-        let rows = store.sessions.filter { state.project == nil || $0.project == state.project }
+        let harness = state.harness.queryValue
+        let shownKey = AppStore.overviewKey(project: state.project, harness: harness)
+        let allKey = AppStore.overviewKey(project: nil, harness: harness)
+        let rows = store.sessions.filter {
+            (state.project == nil || $0.project == state.project) && state.harness.matches($0.harness)
+        }
         ScrollView {
             // A plain stack: boards and at most a few hundred rows, and no lazy stack in another (README, rules).
             VStack(alignment: .leading, spacing: 14) {
-                switch (store.overviews[state.project ?? ""], store.overviews[""]) {
+                switch (store.overviews[shownKey], store.overviews[allKey]) {
                 case (.loaded(let shown), .loaded(let all)):
                     header(shown, all: all, state)
                     boards(shown, all: all, rows: rows, state)
@@ -34,31 +39,36 @@ struct StatsPage: View {
             .frame(maxWidth: .infinity)
         }
         .background(palette.bg)
-        .task(id: (state.project ?? "") + "\n\(store.sessions.count)") {
-            await store.loadOverview(project: nil)
-            if let project = state.project { await store.loadOverview(project: project) }
+        .task(id: shownKey + "\n\(store.sessions.count)") {
+            await store.loadOverview(project: nil, harness: harness)
+            if let project = state.project { await store.loadOverview(project: project, harness: harness) }
         }
     }
 
     private func header(_ shown: Overview, all: Overview, _ state: StatsState) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             Text("The numbers").font(.display(28))
-            HStack(spacing: 6) {
-                if let project = state.project {
-                    Text("Across \(Self.count(shown.sessions, "session")) in").foregroundStyle(palette.muted)
-                    Text(Self.name(all.projects.first { $0.project == project })).fontWeight(.semibold)
-                    Button("show all") { state.project = nil }.buttonStyle(.plain).foregroundStyle(palette.accent)
-                } else {
-                    Text("Across \(Self.count(shown.sessions, "session")) in \(Self.count(all.projects.count, "project")). Click a project to narrow every board; nothing here opens a session.")
-                        .foregroundStyle(palette.muted)
+            HStack(spacing: 12) {
+                HStack(spacing: 6) {
+                    if let project = state.project {
+                        Text("Across \(Self.count(shown.sessions, "session")) in").foregroundStyle(palette.muted)
+                        Text(Self.name(all.projects.first { $0.project == project })).fontWeight(.semibold)
+                        Button("show all") { state.project = nil }.buttonStyle(.plain).foregroundStyle(palette.accent)
+                    } else {
+                        Text("Across \(Self.count(shown.sessions, "session")) in \(Self.count(all.projects.count, "project")). Click a project to narrow every board; nothing here opens a session.")
+                            .foregroundStyle(palette.muted)
+                    }
                 }
+                .font(.system(size: 13))
+                Spacer()
+                HarnessFilterBar(selection: Binding(get: { state.harness }, set: { state.harness = $0 }))
             }
-            .font(.system(size: 13))
         }
     }
 
     @ViewBuilder private func boards(_ shown: Overview, all: Overview, rows: [SessionSummary], _ state: StatsState) -> some View {
         let t = shown.totals
+        let priced = t.pricedSessions ?? 0
         HStack(spacing: 12) {
             Figure(value: "\(shown.sessions)", label: "sessions")
             Figure(value: "\(t.turns)", label: "turns")
@@ -66,8 +76,8 @@ struct StatsPage: View {
             Figure(value: "\(t.toolCalls)", label: "tool calls")
             Figure(value: "\(t.toolErrors)", label: "failed calls")
             Figure(value: Format.tokens(t.outputTokens), label: "output tokens")
-            Figure(value: Format.money(t.sessionsWithCost > 0 ? t.cost : nil), label: "known cost")
-                .help(t.sessionsWithCost > 0 ? "Claude Code's own figure, recorded by \(Self.count(t.sessionsWithCost, "session")) of \(shown.sessions)" : "No session here recorded a cost")
+            Figure(value: Format.money(priced > 0 ? t.costUsd : (t.sessionsWithCost > 0 ? t.cost : nil)), label: "API-equivalent")
+                .help(Self.costHelp(t, totalSessions: shown.sessions))
         }
         Card(title: "When the work happened") { YearCalendar(overview: shown, state: state) }.fixedSize(horizontal: false, vertical: true)
         HStack(alignment: .top, spacing: 12) {
@@ -102,6 +112,13 @@ struct StatsPage: View {
                     Text("\(Int((shown.cacheHitRatio * 100).rounded()))%").font(.display(22))
                     Text("of all input was read from the cache · \(Format.tokens(shown.cacheRead)) tokens").font(.system(size: 12)).foregroundStyle(palette.muted)
                 }
+                if let saved = t.cacheSavedUsd, saved >= 0.01 {
+                    Text("\(Format.money(saved)) saved by cache vs uncached input rates").font(.system(size: 12)).foregroundStyle(palette.ok)
+                }
+                if let unknown = t.unknownCostSessions, unknown > 0 {
+                    Text("Pricing unknown for \(Self.count(unknown, "session")) (configure ~/.sessionkit/pricing.json).")
+                        .font(.system(size: 11.5)).foregroundStyle(palette.muted)
+                }
             }
             Card(title: "Autonomy · actions per prompt") {
                 let shaped = rows.filter { ($0.shape?.count ?? 0) > 1 }.sorted { $0.requests > $1.requests }.prefix(4)
@@ -130,6 +147,21 @@ struct StatsPage: View {
 
     static func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
 
+    static func costHelp(_ t: Overview.Totals, totalSessions: Int) -> String {
+        let priced = t.pricedSessions ?? 0
+        if priced > 0, let api = t.costUsd {
+            var parts = ["API-equivalent value (\(Format.money(api))) from ~/.sessionkit/pricing.json across \(count(priced, "session"))"]
+            if let saved = t.cacheSavedUsd, saved >= 0.01 { parts.append("\(Format.money(saved)) saved by cache") }
+            if let unknown = t.unknownCostSessions, unknown > 0 { parts.append("\(count(unknown, "session")) with unknown model pricing") }
+            if t.sessionsWithCost > 0 { parts.append("Claude Code recorded \(Format.money(t.cost)) over \(count(t.sessionsWithCost, "session"))") }
+            return parts.joined(separator: " · ")
+        }
+        if t.sessionsWithCost > 0 {
+            return "Claude Code's own figure, recorded by \(count(t.sessionsWithCost, "session")) of \(totalSessions)"
+        }
+        return "No session here has a computed cost"
+    }
+
     /// The name a project goes by: the last folder of the directory its sessions start in.
     static func name(_ project: Overview.Project?) -> String {
         guard let project else { return "this project" }
@@ -150,6 +182,10 @@ nonisolated enum StatsContent {
         return values.sorted()[values.count / 2]
     }
 
+    static func effectiveCost(_ row: SessionSummary) -> Double? {
+        row.costUsd ?? ((row.unknownCostModels ?? []).isEmpty ? row.claudeCodeCostUsd : nil)
+    }
+
     static func sorted(_ rows: [SessionSummary], by column: StatsColumn, ascending: Bool) -> [SessionSummary] {
         func before(_ a: SessionSummary, _ b: SessionSummary) -> Bool {
             switch column {
@@ -163,7 +199,7 @@ nonisolated enum StatsContent {
             case .subagents: return a.subagents < b.subagents
             case .output: return a.usage.outputTokens < b.usage.outputTokens
             case .cache: return a.cacheHitRatio < b.cacheHitRatio
-            case .cost: return (a.claudeCodeCostUsd ?? -1) < (b.claudeCodeCostUsd ?? -1)
+            case .cost: return (effectiveCost(a) ?? -1) < (effectiveCost(b) ?? -1)
             }
         }
         // Ties keep the newest first, whichever way the column runs.
@@ -408,7 +444,7 @@ private struct SessionTable: View {
         case .session: nil
         case .project: 150
         case .lastActive: 104
-        case .output, .cost: 70
+        case .output, .cost: 74
         default: 58
         }
     }
@@ -437,6 +473,7 @@ private struct SessionTable: View {
                 HStack(spacing: 8) {
                     HStack(spacing: 6) {
                         Text(row.title.isEmpty ? Format.shortID(row.id) : row.title).lineLimit(1)
+                        HarnessBadge(harness: row.harness, compact: true)
                         if store.isLive(row.id) { Circle().fill(palette.ok).frame(width: 6, height: 6) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -449,7 +486,7 @@ private struct SessionTable: View {
                     number(row.subagents > 0 ? "\(row.subagents)" : "", .subagents)
                     number(Format.tokens(row.usage.outputTokens), .output)
                     number(row.requests > 0 ? "\(Int((row.cacheHitRatio * 100).rounded()))%" : "", .cache)
-                    number(row.claudeCodeCostUsd.map { Format.money($0) } ?? "", .cost)
+                    number(StatsContent.effectiveCost(row).map { Format.money($0) } ?? "", .cost)
                     Sparkline(values: row.shape ?? []).frame(width: 80, height: 14)
                 }
                 .font(.system(size: 12.5))
@@ -473,12 +510,12 @@ private struct SessionTable: View {
                 number("\(t.subagents)", .subagents)
                 number(Format.tokens(t.outputTokens), .output)
                 number(t.actions > 0 ? "\(Int((totals.cacheHitRatio * 100).rounded()))%" : "", .cache)
-                number(t.sessionsWithCost > 0 ? Format.money(t.cost) : "", .cost)
+                number((t.pricedSessions ?? 0) > 0 ? Format.money(t.costUsd) : (t.sessionsWithCost > 0 ? Format.money(t.cost) : ""), .cost)
                 Text("").frame(width: 80)
             }
             .font(.system(size: 12.5, weight: .semibold))
             .padding(.horizontal, 8).padding(.vertical, 7)
-            .help("Cache is all input read from the cache over all input, across these sessions. Cost is Claude Code's own figure, summed over the \(StatsPage.count(t.sessionsWithCost, "session")) that recorded one.")
+            .help(StatsPage.costHelp(t, totalSessions: totals.sessions))
             .accessibilityElement(children: .combine)
         }
     }

@@ -2,24 +2,26 @@
   "version": "fixture",
   "uptime": "0s",
   "claude_dir": "/fixture/home/.claude",
+  "antigravity_dir": "/fixture/home/.gemini/antigravity",
   "skit_home": "/fixture/home/.sessionkit",
   "index": {
     "sessions": 0,
     "archived": 0,
     "segments": 0,
-    "bytes": 98888
+    "bytes": 107128
   },
   "live": [
     {
       "pid": 4242,
-      "sessionId": "aaaaaaaa-0000-0000-0000-000000000001",
+      "session_id": "aaaaaaaa-0000-0000-0000-000000000001",
       "cwd": "/Users/me/work",
       "name": "work-1",
       "status": "busy",
       "version": "2.1.319"
     }
   ],
-  "sessions_on_disk": 4,
+  "sessions_on_disk": 5,
+  "antigravity_sessions_on_disk": 1,
   "cached_sessions": 0,
   "vectors": {
     "source": "",

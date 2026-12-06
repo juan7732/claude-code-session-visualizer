@@ -16,8 +16,9 @@ func newStats() *cobra.Command {
 		Use:   "stats <session>",
 		Short: "Token, cost, tool and compaction statistics for one session",
 		Long: `stats sums usage once per request (subagents rolled in), lists models and tools,
-compactions and API errors, and shows Claude Code's own cost figure when the
-transcript has one. --context adds the context-window size at every request.`,
+compactions and API errors, computes API-equivalent value and prompt-cache
+savings from ~/.sessionkit/pricing.json, and shows Claude Code's own cost figure
+when the transcript has one. --context adds the context-window size at every request.`,
 		Example: "  skit stats 36086585\n  skit stats 36086585 --context\n  skit stats 36086585 --json | jq .usage",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -25,7 +26,7 @@ transcript has one. --context adds the context-window size at every request.`,
 			if err != nil {
 				return err
 			}
-			sum := stats.Compute(r.Session, r.Project, stats.Options{Context: context || jsonWanted(cmd)})
+			sum := stats.Compute(r.Session, r.Project, stats.Options{Context: context || jsonWanted(cmd), Pricing: r.Pricing})
 			if jsonWanted(cmd) {
 				return writeJSON(cmd.OutOrStdout(), sum)
 			}
@@ -51,7 +52,13 @@ func printStats(w io.Writer, sum stats.Summary, context bool) {
 	if u.WebSearchRequests+u.WebFetchRequests > 0 {
 		fmt.Fprintf(w, "  server tools    %12d   (web search %d · web fetch %d)\n", u.WebSearchRequests+u.WebFetchRequests, u.WebSearchRequests, u.WebFetchRequests)
 	}
-	fmt.Fprintf(w, "\nCost      Claude Code's figure %s", money(sum.ClaudeCodeCostUSD))
+	apiText := money(sum.CostUSD)
+	if len(sum.UnknownCostModels) > 0 {
+		apiText = fmt.Sprintf("unknown (unpriced models: %s)", strings.Join(sum.UnknownCostModels, ", "))
+	} else if sum.CacheSavedUSD != nil {
+		apiText += fmt.Sprintf(" (saved %s by cache)", money(sum.CacheSavedUSD))
+	}
+	fmt.Fprintf(w, "\nCost      API-equivalent %s · Claude Code's figure %s", apiText, money(sum.ClaudeCodeCostUSD))
 	if sum.ClaudeCodeCostUSD == nil {
 		fmt.Fprint(w, " (no cost-state record)")
 	}

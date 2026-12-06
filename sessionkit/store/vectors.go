@@ -271,13 +271,14 @@ type Piece struct {
 	Start, Len int
 	Vec        []byte // packed; valid only during the callback
 	Session    string
+	Harness    string
 	Project    string
 	Kind       string
 }
 
 // EachPiece calls fn for every chunk that has a vector, segment by segment.
 func (s *Store) EachPiece(ctx context.Context, fn func(Piece) error) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT c.segment, c.start, c.len, v.vec, g.session, s.project, g.kind
+	rows, err := s.db.QueryContext(ctx, `SELECT c.segment, c.start, c.len, v.vec, g.session, s.harness, s.project, g.kind
 		FROM chunks c JOIN vectors v ON v.hash = c.hash JOIN segments g ON g.id = c.segment JOIN sessions s ON s.id = g.session
 		ORDER BY c.segment, c.ord`)
 	if err != nil {
@@ -286,7 +287,7 @@ func (s *Store) EachPiece(ctx context.Context, fn func(Piece) error) error {
 	defer rows.Close()
 	for rows.Next() {
 		var p Piece
-		if err := rows.Scan(&p.Segment, &p.Start, &p.Len, &p.Vec, &p.Session, &p.Project, &p.Kind); err != nil {
+		if err := rows.Scan(&p.Segment, &p.Start, &p.Len, &p.Vec, &p.Session, &p.Harness, &p.Project, &p.Kind); err != nil {
 			return err
 		}
 		if err := fn(p); err != nil {

@@ -48,20 +48,24 @@ public struct EngineStatus: Codable, Sendable, Equatable {
     public var version: String
     public var uptime: String
     public var claudeDir: String
+    public var antigravityDir: String?
     public var skitHome: String
     public var index: IndexCounts
     @EmptyWhenNull public var live: [LiveSession]
     public var sessionsOnDisk: Int
+    public var antigravitySessionsOnDisk: Int?
     public var cachedSessions: Int?
 
     enum CodingKeys: String, CodingKey {
         case version
         case uptime
         case claudeDir = "claude_dir"
+        case antigravityDir = "antigravity_dir"
         case skitHome = "skit_home"
         case index
         case live
         case sessionsOnDisk = "sessions_on_disk"
+        case antigravitySessionsOnDisk = "antigravity_sessions_on_disk"
         case cachedSessions = "cached_sessions"
     }
 }
@@ -81,13 +85,42 @@ public struct LiveSession: Codable, Sendable, Equatable, Identifiable {
     public var name: String?
     public var status: String?
     public var version: String?
+    public var waitingFor: String?
+    public var kind: String?
+    public var entrypoint: String?
+    public var startedAt: Int64?
+    public var updatedAt: Int64?
+    public var statusUpdatedAt: Int64?
     public var id: Int { pid }
+
+    enum CodingKeys: String, CodingKey {
+        case pid, cwd, name, status, version, kind, entrypoint
+        case sessionId = "session_id"
+        case waitingFor = "waiting_for"
+        case startedAt = "started_at"
+        case updatedAt = "updated_at"
+        case statusUpdatedAt = "status_updated_at"
+    }
+}
+
+/// A pull request associated with a session.
+public struct PRLink: Codable, Sendable, Equatable {
+    public var prNumber: Int
+    public var prUrl: String
+    public var prRepository: String
+
+    enum CodingKeys: String, CodingKey {
+        case prNumber = "pr_number"
+        case prUrl = "pr_url"
+        case prRepository = "pr_repository"
+    }
 }
 
 /// A session's numbers: one row of `GET /v0/sessions`, and with the context
 /// curve, `GET /v0/sessions/{id}/stats`.
 public struct SessionSummary: Codable, Sendable, Equatable, Identifiable {
     public var id: String
+    public var harness: String?
     public var path: String?
     public var project: String?
     public var title: String
@@ -126,7 +159,14 @@ public struct SessionSummary: Codable, Sendable, Equatable, Identifiable {
     @EmptyWhenNull public var models: [NameCount]
     @EmptyWhenNull public var tools: [ToolCount]
     public var compactionList: [CompactionInfo]?
+    public var prLinks: [PRLink]?
 
+    /// API-equivalent USD value computed from `~/.sessionkit/pricing.json`, when every model matched.
+    public var costUsd: Double?
+    /// Net USD saved by prompt caching (full input rate minus cache-read cost and write surcharge).
+    public var cacheSavedUsd: Double?
+    /// Real models in the session that had no rule in `pricing.json` (`costUsd` is then nil).
+    public var unknownCostModels: [String]?
     /// Claude Code's own figure, when the transcript carries one.
     public var claudeCodeCostUsd: Double?
     public var linesAdded: Int?
@@ -143,6 +183,7 @@ public struct SessionSummary: Codable, Sendable, Equatable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id
+        case harness
         case path
         case project
         case title
@@ -176,6 +217,10 @@ public struct SessionSummary: Codable, Sendable, Equatable, Identifiable {
         case models
         case tools
         case compactionList = "compaction_list"
+        case prLinks = "pr_links"
+        case costUsd = "cost_usd"
+        case cacheSavedUsd = "cache_saved_usd"
+        case unknownCostModels = "unknown_cost_models"
         case claudeCodeCostUsd = "claude_code_cost_usd"
         case linesAdded = "lines_added"
         case linesRemoved = "lines_removed"
@@ -508,6 +553,11 @@ public struct Overview: Codable, Sendable, Equatable {
         public var compactions: Int
         public var images: Int
         public var apiErrors: Int
+        /// API-equivalent USD value from `pricing.json`, summed over `pricedSessions`.
+        public var costUsd: Double?
+        public var cacheSavedUsd: Double?
+        public var pricedSessions: Int?
+        public var unknownCostSessions: Int?
         /// Claude Code's own figure, over the sessions that recorded one.
         public var cost: Double
         public var sessionsWithCost: Int
@@ -519,6 +569,10 @@ public struct Overview: Codable, Sendable, Equatable {
             case toolErrors = "tool_errors"
             case outputTokens = "output_tokens"
             case apiErrors = "api_errors"
+            case costUsd = "cost_usd"
+            case cacheSavedUsd = "cache_saved_usd"
+            case pricedSessions = "priced_sessions"
+            case unknownCostSessions = "unknown_cost_sessions"
             case cost = "claude_code_cost_usd"
             case sessionsWithCost = "sessions_with_cost"
         }
@@ -533,6 +587,10 @@ public struct Overview: Codable, Sendable, Equatable {
         public var toolCalls: Int
         public var toolErrors: Int
         public var outputTokens: Int
+        public var costUsd: Double?
+        public var cacheSavedUsd: Double?
+        public var pricedSessions: Int?
+        public var unknownCostSessions: Int?
 
         public var id: String { project }
 
@@ -541,6 +599,10 @@ public struct Overview: Codable, Sendable, Equatable {
             case toolCalls = "tool_calls"
             case toolErrors = "tool_errors"
             case outputTokens = "output_tokens"
+            case costUsd = "cost_usd"
+            case cacheSavedUsd = "cache_saved_usd"
+            case pricedSessions = "priced_sessions"
+            case unknownCostSessions = "unknown_cost_sessions"
         }
     }
 

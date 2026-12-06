@@ -48,8 +48,19 @@ func (r *Report) Find(query string) (Located, error) {
 					return l, nil
 				}
 			}
+			// Handle direct path to an Antigravity brain transcript log.
+			logsDir := filepath.Dir(abs)
+			sysDir := filepath.Dir(logsDir)
+			if filepath.Base(logsDir) == "logs" && filepath.Base(sysDir) == ".system_generated" {
+				convDir := filepath.Dir(sysDir)
+				id := strings.ToLower(filepath.Base(convDir))
+				return Located{
+					Project: Project{Slug: "-antigravity", Dir: convDir},
+					File:    SessionFile{ID: id, Harness: "antigravity", Path: abs, Kind: "main", Bytes: st.Size(), ModTime: st.ModTime()},
+				}, nil
+			}
 			return Located{Project: Project{Slug: filepath.Base(filepath.Dir(abs)), Dir: filepath.Dir(abs)},
-				File: SessionFile{ID: strings.TrimSuffix(filepath.Base(abs), ".jsonl"), Path: abs, Kind: "main", Bytes: st.Size(), ModTime: st.ModTime()}}, nil
+				File: SessionFile{ID: strings.TrimSuffix(filepath.Base(abs), ".jsonl"), Harness: "claude", Path: abs, Kind: "main", Bytes: st.Size(), ModTime: st.ModTime()}}, nil
 		}
 	}
 	q := strings.ToLower(query)

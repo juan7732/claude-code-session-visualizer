@@ -233,6 +233,7 @@ nonisolated enum CompareContent {
             Measure(label: "Context peak", a: peak(statsA), b: peak(statsB)),
             row("Output tokens") { Format.tokens($0.usage.outputTokens) },
             row("Cache hit") { $0.requests > 0 ? "\(Int(($0.cacheHitRatio * 100).rounded()))%" : "—" },
+            row("API-equivalent") { StatsContent.effectiveCost($0).map { Format.money($0) } ?? "—" },
             row("Wall") { $0.duration },
             row("In turns", seconds(\.seconds)),
             row("The model", seconds(\.model)),

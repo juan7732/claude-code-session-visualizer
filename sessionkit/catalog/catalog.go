@@ -21,6 +21,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/antigravity"
 )
 
 // DefaultCleanupPeriodDays is Claude Code's retention default when settings.json does not set it.
@@ -28,13 +30,20 @@ const DefaultCleanupPeriodDays = 30
 
 // Report is what Inspect found.
 type Report struct {
-	ClaudeDir string        `json:"claude_dir"`
-	Exists    bool          `json:"exists"`
-	Retention Retention     `json:"retention"`
-	Projects  []Project     `json:"projects"`
-	Live      []LiveSession `json:"live"`
-	Totals    Totals        `json:"totals"`
-	Warnings  []string      `json:"warnings,omitempty"`
+	ClaudeDir           string                   `json:"claude_dir"`
+	Exists              bool                     `json:"exists"`
+	AntigravityDir      string                   `json:"antigravity_dir,omitempty"`
+	AntigravityExists   bool                     `json:"antigravity_exists,omitempty"`
+	AntigravitySessions int                      `json:"antigravity_sessions_on_disk"`
+	AntigravityDaemons  []antigravity.DaemonInfo `json:"antigravity_daemons,omitempty"`
+	Retention           Retention                `json:"retention"`
+	Projects            []Project                `json:"projects"`
+	Live                []LiveSession            `json:"live"`
+	Totals              Totals                   `json:"totals"`
+	Warnings            []string                 `json:"warnings,omitempty"`
+
+	Antigravity     *antigravity.Report `json:"-"`
+	GeminiConfigDir string              `json:"-"`
 }
 
 // Retention is the sweep setting: transcripts older than CleanupPeriodDays are deleted at startup.
@@ -61,13 +70,38 @@ func (p Project) Bytes() int64 {
 
 // SessionFile is one transcript on disk.
 type SessionFile struct {
-	ID            string    `json:"id"`
-	Path          string    `json:"path"`
-	Kind          string    `json:"kind"` // main | orphaned | superseded
-	Bytes         int64     `json:"bytes"`
-	ModTime       time.Time `json:"mod_time"`
-	Subagents     int       `json:"subagents"`
-	SubagentBytes int64     `json:"subagent_bytes"`
+	ID                    string         `json:"id"`
+	Harness               string         `json:"harness,omitempty"`
+	Path                  string         `json:"path"`
+	Kind                  string         `json:"kind"` // main | orphaned | superseded
+	Bytes                 int64          `json:"bytes"`
+	ModTime               time.Time      `json:"mod_time"`
+	Subagents             int            `json:"subagents"`
+	SubagentBytes         int64          `json:"subagent_bytes"`
+	Title                 string         `json:"title,omitempty"`
+	Cwd                   string         `json:"cwd,omitempty"`
+	Cwds                  []string       `json:"cwds,omitempty"`
+	Version               string         `json:"version,omitempty"`
+	Status                string         `json:"status,omitempty"`
+	NotFullyIdle          bool           `json:"not_fully_idle,omitempty"`
+	ProjectID             string         `json:"project_id,omitempty"`
+	ProjectName           string         `json:"project_name,omitempty"`
+	BattleID              string         `json:"battle_id,omitempty"`
+	WinningConversationID string         `json:"winning_conversation_id,omitempty"`
+	MetaHash              string         `json:"-"`
+	SubagentFiles         []SubagentFile `json:"-"`
+}
+
+// SubagentFile is an attached child conversation transcript on disk.
+type SubagentFile struct {
+	ID           string
+	Path         string
+	Title        string
+	AgentName    string
+	Status       string
+	NestingDepth int
+	Bytes        int64
+	ModTime      time.Time
 }
 
 // LiveSession is a running Claude Code process, from <claude>/sessions/<pid>.json.
@@ -77,17 +111,51 @@ type SessionFile struct {
 // milliseconds, as Claude Code writes them.
 type LiveSession struct {
 	PID             int    `json:"pid"`
-	SessionID       string `json:"sessionId"`
+	SessionID       string `json:"session_id"`
 	Cwd             string `json:"cwd"`
 	Name            string `json:"name"`
 	Status          string `json:"status"`
 	Version         string `json:"version"`
-	WaitingFor      string `json:"waitingFor,omitempty"`
+	WaitingFor      string `json:"waiting_for,omitempty"`
 	Kind            string `json:"kind,omitempty"`       // interactive, or a background kind
 	Entrypoint      string `json:"entrypoint,omitempty"` // claude-vscode, cli…
-	StartedAt       int64  `json:"startedAt,omitempty"`
-	UpdatedAt       int64  `json:"updatedAt,omitempty"`
-	StatusUpdatedAt int64  `json:"statusUpdatedAt,omitempty"`
+	StartedAt       int64  `json:"started_at,omitempty"`
+	UpdatedAt       int64  `json:"updated_at,omitempty"`
+	StatusUpdatedAt int64  `json:"status_updated_at,omitempty"`
+}
+
+// UnmarshalJSON decodes both skit's snake_case JSON and Claude Code's camelCase
+// <pid>.json files.
+func (l *LiveSession) UnmarshalJSON(data []byte) error {
+	type plain LiveSession
+	var aux struct {
+		plain
+		CamelSessionID       string `json:"sessionId"`
+		CamelWaitingFor      string `json:"waitingFor"`
+		CamelStartedAt       int64  `json:"startedAt"`
+		CamelUpdatedAt       int64  `json:"updatedAt"`
+		CamelStatusUpdatedAt int64  `json:"statusUpdatedAt"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*l = LiveSession(aux.plain)
+	if l.SessionID == "" {
+		l.SessionID = aux.CamelSessionID
+	}
+	if l.WaitingFor == "" {
+		l.WaitingFor = aux.CamelWaitingFor
+	}
+	if l.StartedAt == 0 {
+		l.StartedAt = aux.CamelStartedAt
+	}
+	if l.UpdatedAt == 0 {
+		l.UpdatedAt = aux.CamelUpdatedAt
+	}
+	if l.StatusUpdatedAt == 0 {
+		l.StatusUpdatedAt = aux.CamelStatusUpdatedAt
+	}
+	return nil
 }
 
 // Totals summarises the report.
@@ -117,29 +185,57 @@ func Dir() (string, error) {
 	return filepath.Join(home, ".claude"), nil
 }
 
-// Inspect reads the data directory and reports what is there. A missing
-// directory is not an error: the report says so and carries a warning.
+// Dirs returns the active Claude Code, Antigravity appData, and Gemini config
+// directories from the environment. When $CLAUDE_CONFIG_DIR is explicitly set
+// to an isolated directory and neither $ANTIGRAVITY_APP_DATA_DIR nor
+// $GEMINI_CONFIG_DIR is set, Antigravity directories are omitted so isolated
+// Claude-only runs never read the host user's ~/.gemini.
+func Dirs() (claudeDir, agAppDir, agCfgDir string, err error) {
+	claudeDir, err = Dir()
+	if err != nil {
+		return "", "", "", err
+	}
+	if os.Getenv("CLAUDE_CONFIG_DIR") != "" && !antigravity.ExplicitEnv() {
+		return claudeDir, "", "", nil
+	}
+	agAppDir, _ = antigravity.AppDataDir()
+	agCfgDir, _ = antigravity.ConfigDir()
+	return claudeDir, agAppDir, agCfgDir, nil
+}
+
+// Inspect reads the Claude Code and Antigravity data directories and reports
+// what is there. A missing directory is not an error: the report says so.
 func Inspect() (*Report, error) {
-	dir, err := Dir()
+	dir, agDir, cfgDir, err := Dirs()
 	if err != nil {
 		return nil, err
 	}
-	return InspectDir(dir)
+	return InspectAll(dir, agDir, cfgDir)
 }
 
-// InspectDir is Inspect for an explicit directory.
+// InspectDir is Inspect for an explicit Claude Code directory only.
 func InspectDir(dir string) (*Report, error) {
+	return InspectAll(dir, "", "")
+}
+
+// InspectAll inspects explicit Claude Code, Antigravity appData, and Gemini config directories.
+func InspectAll(dir, agAppDir, agConfigDir string) (*Report, error) {
 	r := &Report{ClaudeDir: dir, Retention: Retention{CleanupPeriodDays: DefaultCleanupPeriodDays, Source: "default"}}
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		r.Warnings = append(r.Warnings, "no Claude Code data directory at "+dir)
-		return r, nil
+	} else {
+		r.Exists = true
+		r.readRetention(filepath.Join(dir, "settings.json"))
+		if err := r.readProjects(filepath.Join(dir, "projects")); err != nil {
+			return nil, err
+		}
+		r.readLive(filepath.Join(dir, "sessions"))
 	}
-	r.Exists = true
-	r.readRetention(filepath.Join(dir, "settings.json"))
-	if err := r.readProjects(filepath.Join(dir, "projects")); err != nil {
-		return nil, err
+	if agAppDir != "" {
+		if err := r.mergeAntigravity(agAppDir, agConfigDir); err != nil {
+			return nil, err
+		}
 	}
-	r.readLive(filepath.Join(dir, "sessions"))
 	return r, nil
 }
 
@@ -226,7 +322,7 @@ func readProject(dir string) (Project, error) {
 		if err != nil {
 			return p, err
 		}
-		s := SessionFile{ID: id, Path: filepath.Join(dir, name), Kind: kind, Bytes: info.Size(), ModTime: info.ModTime()}
+		s := SessionFile{ID: id, Harness: "claude", Path: filepath.Join(dir, name), Kind: kind, Bytes: info.Size(), ModTime: info.ModTime()}
 		if kind == "main" {
 			s.Subagents, s.SubagentBytes = countSubagents(filepath.Join(dir, id, "subagents"))
 		}

@@ -19,7 +19,7 @@ import (
 )
 
 // SchemaVersion is bumped with every migration.
-const SchemaVersion = 8
+const SchemaVersion = 9
 
 // IndexedVersion is bumped whenever what a session's summary or segments hold
 // changes: by a schema that gives them new columns, or by the parser reading
@@ -32,8 +32,11 @@ const SchemaVersion = 8
 // again for nothing. It is a counter of its own and may run ahead of
 // SchemaVersion: 9 is the parser reading prompts from origin.kind where
 // turnOrigin is absent, and counting malformed and mismatched records in the
-// summary, with no change to the tables (2026-11-11).
-const IndexedVersion = 9
+// summary, with no change to the tables (2026-11-11); 10 adds harness,
+// snake_case summary fields, and pricing-table API-equivalent costs (2026-12-05);
+// 11 adds Antigravity discovery, CHECKPOINT compaction pricing, and normalized
+// Antigravity tool relations and primitives.
+const IndexedVersion = 11
 
 // Store is an open index.
 type Store struct {
@@ -207,6 +210,14 @@ func (s *Store) migrate() error {
 		}
 		version = 8
 	}
+	if version == 8 {
+		// v9: multi-harness namespace (claude, antigravity). Existing rows are
+		// Claude Code sessions.
+		if _, err := tx.Exec(`ALTER TABLE sessions ADD COLUMN harness TEXT NOT NULL DEFAULT 'claude';`); err != nil {
+			return err
+		}
+		version = 9
+	}
 	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, SchemaVersion)); err != nil {
 		return err
 	}
@@ -219,6 +230,7 @@ const schemaLatest = `
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE sessions(
   id             TEXT PRIMARY KEY,
+  harness        TEXT NOT NULL DEFAULT 'claude',
   project        TEXT NOT NULL,
   source_path    TEXT NOT NULL,
   source_size    INTEGER NOT NULL,
@@ -330,6 +342,7 @@ CREATE INDEX offered_name ON offered(kind, name);
 // SessionRow is one indexed session.
 type SessionRow struct {
 	ID            string
+	Harness       string
 	Project       string
 	SourcePath    string
 	SourceSize    int64
@@ -386,17 +399,52 @@ func (s *Store) UpsertSummary(r SessionRow) error {
 	if r.Schema > 0 && r.Schema < IndexedVersion {
 		schema = r.Schema
 	}
+	harness := r.Harness
+	if harness == "" {
+		harness = "claude"
+	}
 	_, err := s.db.Exec(`
-INSERT INTO sessions(id, project, source_path, source_size, source_mtime, source_sub, records, first_at, last_at, title,
+INSERT INTO sessions(id, harness, project, source_path, source_size, source_mtime, source_sub, records, first_at, last_at, title,
                      owner_account, owner_org, summary, indexed_at, schema)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-ON CONFLICT(id) DO UPDATE SET project=excluded.project, source_path=excluded.source_path, source_size=excluded.source_size,
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+ON CONFLICT(id) DO UPDATE SET harness=excluded.harness, project=excluded.project, source_path=excluded.source_path, source_size=excluded.source_size,
   source_mtime=excluded.source_mtime, source_sub=excluded.source_sub, records=excluded.records, first_at=excluded.first_at,
   last_at=excluded.last_at, title=excluded.title, owner_account=excluded.owner_account, owner_org=excluded.owner_org,
   summary=excluded.summary, indexed_at=excluded.indexed_at, schema=excluded.schema`,
-		r.ID, r.Project, r.SourcePath, r.SourceSize, r.SourceMtime, r.SourceSub, r.Records, timeText(r.FirstAt), timeText(r.LastAt),
+		r.ID, harness, r.Project, r.SourcePath, r.SourceSize, r.SourceMtime, r.SourceSub, r.Records, timeText(r.FirstAt), timeText(r.LastAt),
 		r.Title, r.OwnerAccount, r.OwnerOrg, string(r.Summary), time.Now().UTC().Format(time.RFC3339Nano), schema)
 	return err
+}
+
+// UsePricingDigest records the active pricing table's digest in meta. When a
+// user edits pricing.json and the digest changes, indexed session rows at the
+// current IndexedVersion are stepped back so their cached summaries recompute.
+func (s *Store) UsePricingDigest(digest string) error {
+	if digest == "" {
+		return nil
+	}
+	var prev string
+	err := s.db.QueryRow(`SELECT value FROM meta WHERE key = 'pricing_digest'`).Scan(&prev)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if prev == digest {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if prev != "" {
+		if _, err := tx.Exec(`UPDATE sessions SET schema = ? WHERE schema >= ?`, IndexedVersion-1, IndexedVersion); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO meta(key, value) VALUES('pricing_digest', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, digest); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ArchiveState is what the index records about a session's raw copy.
@@ -422,7 +470,7 @@ func (s *Store) SetArchive(id string, a ArchiveState) error {
 	return nil
 }
 
-const sessionCols = `id, project, source_path, source_size, source_mtime, source_sub, records, first_at, last_at, title,
+const sessionCols = `id, harness, project, source_path, source_size, source_mtime, source_sub, records, first_at, last_at, title,
  owner_account, owner_org, summary, indexed_at, archive_path, archived_bytes, debug, archived_at, schema,
  archive_size, archive_tail, archived_fp`
 
@@ -431,7 +479,7 @@ func scanSession(sc interface{ Scan(...any) error }) (SessionRow, error) {
 	var first, last, indexed, archived sql.NullString
 	var summary string
 	var debug int
-	err := sc.Scan(&r.ID, &r.Project, &r.SourcePath, &r.SourceSize, &r.SourceMtime, &r.SourceSub, &r.Records, &first, &last, &r.Title,
+	err := sc.Scan(&r.ID, &r.Harness, &r.Project, &r.SourcePath, &r.SourceSize, &r.SourceMtime, &r.SourceSub, &r.Records, &first, &last, &r.Title,
 		&r.OwnerAccount, &r.OwnerOrg, &summary, &indexed, &r.ArchivePath, &r.ArchivedBytes, &debug, &archived, &r.Schema,
 		&r.ArchiveSize, &r.ArchiveTail, &r.ArchivedFP)
 	if err != nil {
@@ -531,7 +579,7 @@ func (s *Store) ReplaceSegments(session string, segs []Segment) error {
 	}
 	defer stmt.Close()
 	for _, g := range segs {
-		if _, err := stmt.Exec(g.Session, g.Agent, g.Turn, g.Action, g.UUID, g.Kind, g.Tool, timeText(g.At), g.Text); err != nil {
+		if _, err := stmt.Exec(session, g.Agent, g.Turn, g.Action, g.UUID, g.Kind, g.Tool, timeText(g.At), g.Text); err != nil {
 			return err
 		}
 	}
