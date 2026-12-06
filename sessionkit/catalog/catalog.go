@@ -88,6 +88,7 @@ type SessionFile struct {
 	ProjectName           string         `json:"project_name,omitempty"`
 	BattleID              string         `json:"battle_id,omitempty"`
 	WinningConversationID string         `json:"winning_conversation_id,omitempty"`
+	BrainDir              string         `json:"-"`
 	MetaHash              string         `json:"-"`
 	SubagentFiles         []SubagentFile `json:"-"`
 }

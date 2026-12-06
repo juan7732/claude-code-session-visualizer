@@ -19,7 +19,7 @@ import (
 )
 
 // SchemaVersion is bumped with every migration.
-const SchemaVersion = 9
+const SchemaVersion = 10
 
 // IndexedVersion is bumped whenever what a session's summary or segments hold
 // changes: by a schema that gives them new columns, or by the parser reading
@@ -35,8 +35,9 @@ const SchemaVersion = 9
 // summary, with no change to the tables (2026-11-11); 10 adds harness,
 // snake_case summary fields, and pricing-table API-equivalent costs (2026-12-05);
 // 11 adds Antigravity discovery, CHECKPOINT compaction pricing, and normalized
-// Antigravity tool relations and primitives.
-const IndexedVersion = 11
+// Antigravity tool relations and primitives; 12 adds Antigravity brain
+// artifacts, ArtifactMetadata summaries, and Battle Mode metadata (2026-12-05).
+const IndexedVersion = 12
 
 // Store is an open index.
 type Store struct {
@@ -218,6 +219,13 @@ func (s *Store) migrate() error {
 		}
 		version = 9
 	}
+	if version == 9 {
+		// v10: Antigravity brain/<id>/* deliverables index (issue #19).
+		if _, err := tx.Exec(schemaArtifacts); err != nil {
+			return err
+		}
+		version = 10
+	}
 	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, SchemaVersion)); err != nil {
 		return err
 	}
@@ -275,7 +283,7 @@ END;
 CREATE TRIGGER segments_ad AFTER DELETE ON segments BEGIN
   INSERT INTO fts(fts, rowid, text) VALUES ('delete', old.id, old.text);
 END;
-` + schemaVectors + schemaFiles + schemaPrimitives
+` + schemaVectors + schemaFiles + schemaPrimitives + schemaArtifacts
 
 // schemaVectors is what schema 5 added, shared by a new index and the migration.
 const schemaVectors = `
@@ -337,6 +345,31 @@ CREATE TABLE offered(
   PRIMARY KEY(session, kind, name)
 ) WITHOUT ROWID;
 CREATE INDEX offered_name ON offered(kind, name);
+`
+
+// schemaArtifacts is what schema 10 added: one row per Antigravity deliverable
+// under brain/<id>/* (mirrored to archive/antigravity/<project>/<id>/artifacts/*).
+const schemaArtifacts = `
+CREATE TABLE artifacts(
+  session          TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  name             TEXT NOT NULL,              -- basename inside brain/<id>/
+  kind             TEXT NOT NULL,              -- markdown | image | html | data | other
+  media_type       TEXT NOT NULL DEFAULT '',
+  source_path      TEXT NOT NULL DEFAULT '',
+  archive_path     TEXT NOT NULL DEFAULT '',
+  bytes            INTEGER NOT NULL DEFAULT 0,
+  summary          TEXT NOT NULL DEFAULT '',   -- ArtifactMetadata.Summary when recorded
+  user_facing      INTEGER NOT NULL DEFAULT 1,
+  request_feedback INTEGER NOT NULL DEFAULT 0,
+  has_mermaid      INTEGER NOT NULL DEFAULT 0,
+  writes           INTEGER NOT NULL DEFAULT 0,
+  first_turn       INTEGER NOT NULL DEFAULT -1,
+  last_turn        INTEGER NOT NULL DEFAULT -1,
+  last_action      INTEGER NOT NULL DEFAULT -1,
+  updated_at       TEXT,
+  PRIMARY KEY(session, name)
+) WITHOUT ROWID;
+CREATE INDEX artifacts_updated_at ON artifacts(updated_at);
 `
 
 // SessionRow is one indexed session.

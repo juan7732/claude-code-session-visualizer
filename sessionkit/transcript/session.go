@@ -55,8 +55,12 @@ type Session struct {
 	PRLinks     []PRLink      `json:"pr_links,omitempty"`
 	Cost        *CostState    `json:"cost,omitempty"`
 	// OwnerAccount and OwnerOrg come from the session-owner record.
-	OwnerAccount string `json:"owner_account,omitempty"`
-	OwnerOrg     string `json:"owner_org,omitempty"`
+	OwnerAccount          string          `json:"owner_account,omitempty"`
+	OwnerOrg              string          `json:"owner_org,omitempty"`
+	BattleID              string          `json:"battle_id,omitempty"`
+	WinningConversationID string          `json:"winning_conversation_id,omitempty"`
+	BrainDir              string          `json:"-"`
+	SwarmPlanRaw          json.RawMessage `json:"-"`
 
 	// Chain is the main line of the conversation, root to tip, as uuids.
 	Chain []string `json:"-"`

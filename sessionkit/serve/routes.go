@@ -22,6 +22,7 @@ import (
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/primitives"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/search"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/stats"
+	"github.com/juan7732/claude-code-session-visualizer/sessionkit/store"
 	"github.com/juan7732/claude-code-session-visualizer/sessionkit/transcript"
 )
 
@@ -35,6 +36,7 @@ func (s *Server) routes(w http.ResponseWriter, _ *http.Request) {
 			"GET /v0/status", "GET /v0/sessions?project=&limit=&harness=", "GET /v0/now?minutes=&harness=", "GET /v0/overview?project=&slug=&harness=", "GET /v0/file?path=&session=&text=0", "GET /v0/sessions/{id}", "GET /v0/sessions/{id}/stats",
 			"GET /v0/sessions/{id}/turns/{n}", "GET /v0/sessions/{id}/actions/{n}?agent=", "GET /v0/sessions/{id}/actions/{n}/context?full=1", "GET /v0/sessions/{id}/compactions/{n}?full=1",
 			"GET /v0/sessions/{id}/relations", "GET /v0/sessions/{id}/time?top=", "GET /v0/sessions/{id}/export?format=markdown&turn=&thinking=", "GET /v0/sessions/{id}/images", "GET /v0/sessions/{id}/images/{n}",
+			"GET /v0/sessions/{id}/artifacts", "GET /v0/sessions/{id}/artifacts/{name}?raw=1", "GET /v0/artifacts?session=&project=&kind=&q=",
 			"GET /v0/sessions/{id}/annotations", "PATCH /v0/sessions/{id}/annotations", "GET /v0/annotations", "GET /v0/claude?root=", "GET /v0/primitives?kind=&name=&days=&unused=1&root=",
 			"GET /v0/search?q=&mode=&limit=&harness=&project=&session=&kind=&tools=&prefix=&all=&min_cosine=&min_z=", "POST /v0/archive", "GET /v0/archive/verify?id=",
 		},
@@ -461,6 +463,66 @@ func (s *Server) annotations(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, all)
+}
+
+func (s *Server) artifacts(w http.ResponseWriter, r *http.Request) {
+	rep, err := s.Inspect()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	q := r.URL.Query()
+	items, err := s.Archive.Artifacts(rep, store.ArtifactFilter{
+		Session: q.Get("session"),
+		Project: q.Get("project"),
+		Kind:    q.Get("kind"),
+		Query:   q.Get("q"),
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) sessionArtifacts(w http.ResponseWriter, r *http.Request) {
+	res, ok := s.resolve(w, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, s.Archive.SessionArtifacts(res))
+}
+
+func (s *Server) artifact(w http.ResponseWriter, r *http.Request) {
+	res, ok := s.resolve(w, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	doc, raw, err := s.Archive.ReadArtifact(res, r.PathValue("name"))
+	if err != nil {
+		if errors.Is(err, archive.ErrInvalidArtifactName) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if r.URL.Query().Get("raw") == "1" || r.URL.Query().Get("raw") == "true" {
+		if !doc.Exists {
+			writeError(w, http.StatusNotFound, "artifact is no longer on disk")
+			return
+		}
+		ct := doc.MediaType
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(raw)
+		return
+	}
+	writeJSON(w, http.StatusOK, doc)
 }
 
 func (s *Server) claude(w http.ResponseWriter, r *http.Request) {

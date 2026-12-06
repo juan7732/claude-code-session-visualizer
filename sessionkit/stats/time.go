@@ -27,9 +27,10 @@ type Time struct {
 	ForBackground float64 `json:"waiting_for_background_seconds"`
 	InTurns       Split   `json:"in_turns"`
 
-	Turns        []TurnTime `json:"turns"`
-	SlowestCalls []SlowCall `json:"slowest_calls"`
-	LongestWaits []Wait     `json:"longest_waits"`
+	Turns        []TurnTime           `json:"turns"`
+	Chapters     []transcript.Chapter `json:"chapters,omitempty"`
+	SlowestCalls []SlowCall           `json:"slowest_calls"`
+	LongestWaits []Wait               `json:"longest_waits"`
 }
 
 // Split divides time spent inside turns.
@@ -107,7 +108,7 @@ func TimeOf(s *transcript.Session, rel *transcript.Relations, top int) Time {
 		top = 10
 	}
 	out := Time{ID: s.ID, Title: s.DisplayTitle(), FirstAt: s.FirstAt, LastAt: s.LastAt,
-		Turns: []TurnTime{}, SlowestCalls: []SlowCall{}, LongestWaits: []Wait{}}
+		Turns: []TurnTime{}, Chapters: rel.Chapters, SlowestCalls: []SlowCall{}, LongestWaits: []Wait{}}
 	spans := map[int][]transcript.ActionSpan{}
 	for _, sp := range rel.Spans {
 		spans[sp.Turn] = append(spans[sp.Turn], sp)

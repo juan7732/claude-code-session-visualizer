@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -95,6 +96,7 @@ func (a *Archive) ListWithHarness(rep *catalog.Report, project, harness string, 
 					r.Summary = b
 					r.Schema = store.IndexedVersion
 					_ = a.Store.UpsertSummary(r)
+					_ = a.Store.ReplaceArtifacts(r.ID, deriveArtifactRows(s, "", filepath.Join(filepath.Dir(r.ArchivePath), r.ID, "artifacts")))
 				}
 			}
 		}

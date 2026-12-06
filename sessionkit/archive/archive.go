@@ -251,6 +251,9 @@ func (a *Archive) Ingest(l catalog.Located, opt Options) (Result, error) {
 	if err := a.Store.ReplaceFiles(l.File.ID, fileRows(rel)); err != nil {
 		return res, err
 	}
+	if err := a.Store.ReplaceArtifacts(l.File.ID, collectArtifactRows(l, s, res.Path)); err != nil {
+		return res, err
+	}
 	uses, offered := primitiveRows(transcript.PrimitivesOf(s))
 	if err := a.Store.ReplacePrimitives(l.File.ID, uses, offered); err != nil {
 		return res, err

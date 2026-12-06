@@ -29,6 +29,9 @@ type Relations struct {
 	Outside   []Outside     `json:"outside"`
 	Commits   []Commit      `json:"commits"`
 	Events    []Event       `json:"events"`
+	Chapters  []Chapter     `json:"chapters"`
+	Focus     []FocusEvent  `json:"focus,omitempty"`
+	Swarm     *Swarm        `json:"swarm,omitempty"`
 }
 
 // ActionSpan is the wall time of one action, in three stretches. The model
@@ -234,7 +237,7 @@ func firstLine(s string, max int) string {
 // Relations derives the session's relations. Subagents must be loaded (Load or
 // the archive) for hand-backs to appear.
 func (s *Session) Relations() *Relations {
-	rel := &Relations{Spans: []ActionSpan{}, Tasks: []Task{}, Handbacks: []Handback{}, Retries: []Retry{}, Files: []FileTouched{}, Outside: []Outside{}, Commits: []Commit{}, Events: []Event{}}
+	rel := &Relations{Spans: []ActionSpan{}, Tasks: []Task{}, Handbacks: []Handback{}, Retries: []Retry{}, Files: []FileTouched{}, Outside: []Outside{}, Commits: []Commit{}, Events: []Event{}, Chapters: []Chapter{}}
 
 	// spans
 	for _, t := range s.Turns {
@@ -562,6 +565,8 @@ func (s *Session) Relations() *Relations {
 		rel.Events = append(rel.Events, Event{Kind: kind, At: a.At, Turn: a.Turn, Action: &idx, Message: firstLine(a.Text(), 200)})
 	}
 	sort.SliceStable(rel.Events, func(i, j int) bool { return rel.Events[i].At.Before(rel.Events[j].At) })
+	rel.Chapters, rel.Focus = deriveChapters(s, rel.Spans)
+	rel.Swarm = deriveSwarm(s)
 	return rel
 }
 

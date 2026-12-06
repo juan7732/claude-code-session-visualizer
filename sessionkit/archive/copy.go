@@ -475,6 +475,15 @@ func restoreAntigravityMeta(s *transcript.Session, companionDir string) {
 	if len(m.Versions) > 0 && len(s.Versions) == 0 {
 		s.Versions = m.Versions
 	}
+	if m.BattleID != "" && s.BattleID == "" {
+		s.BattleID = m.BattleID
+	}
+	if m.WinningConversationID != "" && s.WinningConversationID == "" {
+		s.WinningConversationID = m.WinningConversationID
+	}
+	if b, err := os.ReadFile(filepath.Join(companionDir, "swarm", "plan.json")); err == nil && json.Valid(b) {
+		s.SwarmPlanRaw = b
+	}
 }
 
 func copyPreservingLarger(src, dst string) (kept string, err error) {
@@ -560,9 +569,42 @@ func (a *Archive) copyAntigravityCompanion(l catalog.Located, s *transcript.Sess
 				return kept, cerr
 			}
 		}
+		// 3. Swarm coordinator plan: .system_generated/swarm/plan.json (issue #20)
+		swarmPlan := filepath.Join(sysDir, "swarm", "plan.json")
+		if st, serr := os.Lstat(swarmPlan); serr == nil && st.Mode().IsRegular() {
+			k, cerr := copyPreservingLarger(swarmPlan, filepath.Join(dst, "swarm", "plan.json"))
+			if k != "" {
+				kept = append(kept, k)
+			}
+			if cerr != nil {
+				return kept, cerr
+			}
+		}
+		// 4. Top-level brain/<id>/* deliverables (issue #19): skip hidden files,
+		// directories (scratch/, .user_uploaded/, .system_generated/), and files > 32 MB.
+		brainDir := filepath.Dir(sysDir)
+		if entries, rerr := os.ReadDir(brainDir); rerr == nil {
+			for _, e := range entries {
+				if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+					continue
+				}
+				srcFile := filepath.Join(brainDir, e.Name())
+				st, serr := os.Lstat(srcFile)
+				if serr != nil || !st.Mode().IsRegular() || st.Size() > maxArtifactArchiveBytes {
+					continue
+				}
+				k, cerr := copyPreservingLarger(srcFile, filepath.Join(dst, "artifacts", e.Name()))
+				if k != "" {
+					kept = append(kept, k)
+				}
+				if cerr != nil {
+					return kept, cerr
+				}
+			}
+		}
 	}
 
-	// 3. Child subagent conversations: subagents/agent-<child-id>.jsonl.zst + .meta.json
+	// 5. Child subagent conversations: subagents/agent-<child-id>.jsonl.zst + .meta.json
 	metaByAgent := map[string]*transcript.SubagentMeta{}
 	for _, sa := range s.Subagents {
 		if sa.Meta != nil {

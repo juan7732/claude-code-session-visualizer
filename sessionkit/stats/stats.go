@@ -29,8 +29,10 @@ type Summary struct {
 	Duration  string    `json:"duration"`
 	// InTurns is the part of Duration spent inside turns, as `skit time` counts
 	// it. The rest was the session waiting, for its human or for background work.
-	InTurns string `json:"in_turns,omitempty"`
-	Partial bool   `json:"partial,omitempty"`
+	InTurns               string `json:"in_turns,omitempty"`
+	Partial               bool   `json:"partial,omitempty"`
+	BattleID              string `json:"battle_id,omitempty"`
+	WinningConversationID string `json:"winning_conversation_id,omitempty"`
 
 	Prompts     int `json:"prompts"`
 	Turns       int `json:"turns"`        // agent turns answering a prompt
@@ -161,6 +163,7 @@ func Compute(s *transcript.Session, project string, opt Options) Summary {
 		ID: s.ID, Harness: harness, Path: s.Path, Project: project, Title: s.DisplayTitle(), Slug: s.Slug, Cwd: s.Cwd, Cwds: s.Cwds,
 		GitBranch: s.GitBranch, Versions: s.Versions, FirstAt: s.FirstAt, LastAt: s.LastAt,
 		Duration: FormatDuration(s.Duration()), Partial: s.Partial,
+		BattleID: s.BattleID, WinningConversationID: s.WinningConversationID,
 		Prompts: t.Prompts, Turns: t.Turns, SystemTurns: t.SystemTurns, Requests: t.Requests, ToolCalls: t.ToolCalls, ToolErrors: t.ToolErrors,
 		Unpaired: t.UnpairedToolUses, Images: t.Images, Compactions: t.Compactions, APIErrors: t.APIErrors,
 		Subagents: t.Subagents, Branches: s.Branches, Usage: t.Usage, PRLinks: s.PRLinks,

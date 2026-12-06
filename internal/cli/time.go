@@ -74,6 +74,34 @@ func printTime(w io.Writer, t stats.Time) {
 		fmt.Fprintf(w, "  %-28s %10s  %s\n", "waiting for a hand-back", dur(in.Waiting), share(in.Waiting, in.Seconds))
 	}
 
+	if len(t.Chapters) > 0 {
+		fmt.Fprintf(w, "\nChapters (%d)\n", len(t.Chapters))
+		for _, ch := range t.Chapters {
+			mark := "○"
+			switch ch.Status {
+			case "done":
+				mark = "✓"
+			case "in_progress":
+				mark = "▶"
+			case "failed":
+				mark = "✕"
+			case "skipped":
+				mark = "–"
+			}
+			if ch.StartAction < 0 {
+				fmt.Fprintf(w, "  %9s  %s %-11s %s\n", "—", mark, ch.Status, truncate(ch.Title, 64))
+				continue
+			}
+			costNote := ""
+			if ch.CostUSD != nil {
+				costNote = fmt.Sprintf(" · %s", money(ch.CostUSD))
+			}
+			fmt.Fprintf(w, "  %9s  %s actions %-7s out %-6s%s  %s\n",
+				dur(ch.Seconds), mark, fmt.Sprintf("%d–%d", ch.StartAction, ch.EndAction),
+				stats.FormatTokens(ch.OutputTokens), costNote, truncate(ch.Title, 52))
+		}
+	}
+
 	fmt.Fprintf(w, "\nSlowest tool calls (%d)\n", len(t.SlowestCalls))
 	for _, c := range t.SlowestCalls {
 		note := ""

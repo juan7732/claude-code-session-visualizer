@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -84,14 +85,30 @@ func sessionFileFromAG(cf antigravity.ConversationFile, lsVer string) SessionFil
 		ProjectID:             cf.Meta.ProjectID,
 		BattleID:              cf.Meta.BattleID,
 		WinningConversationID: cf.Meta.WinningConversationID,
+		BrainDir:              cf.BrainDir,
 	}
 	if cf.Project != nil {
 		sf.ProjectName = cf.Project.Name
 	}
 
 	h := sha256.New()
-	fmt.Fprintf(h, "title=%s\ncwd=%s\ncwds=%s\nproj=%s:%s\n",
-		sf.Title, sf.Cwd, strings.Join(sf.Cwds, ","), sf.ProjectID, sf.ProjectName)
+	fmt.Fprintf(h, "title=%s\ncwd=%s\ncwds=%s\nproj=%s:%s\nbattle=%s:%s\n",
+		sf.Title, sf.Cwd, strings.Join(sf.Cwds, ","), sf.ProjectID, sf.ProjectName, sf.BattleID, sf.WinningConversationID)
+	if cf.BrainDir != "" {
+		if entries, err := os.ReadDir(cf.BrainDir); err == nil {
+			for _, e := range entries {
+				if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+					continue
+				}
+				if info, ierr := e.Info(); ierr == nil && info.Mode().IsRegular() {
+					fmt.Fprintf(h, "art=%s:%d:%d\n", e.Name(), info.Size(), info.ModTime().UnixNano())
+				}
+			}
+		}
+		if info, serr := os.Stat(filepath.Join(cf.BrainDir, ".system_generated", "swarm", "plan.json")); serr == nil {
+			fmt.Fprintf(h, "swarm=%d:%d\n", info.Size(), info.ModTime().UnixNano())
+		}
+	}
 	for _, ch := range cf.Children {
 		sub := SubagentFile{
 			ID:           ch.ID,
@@ -135,6 +152,18 @@ func LoadSession(l Located) (*transcript.Session, error) {
 func ApplyAntigravityMetadata(s *transcript.Session, f SessionFile) {
 	if f.Title != "" {
 		s.Title = f.Title
+	}
+	if f.BattleID != "" {
+		s.BattleID = f.BattleID
+	}
+	if f.WinningConversationID != "" {
+		s.WinningConversationID = f.WinningConversationID
+	}
+	if f.BrainDir != "" {
+		s.BrainDir = f.BrainDir
+		if b, err := os.ReadFile(filepath.Join(f.BrainDir, ".system_generated", "swarm", "plan.json")); err == nil && json.Valid(b) {
+			s.SwarmPlanRaw = b
+		}
 	}
 	if len(f.Cwds) > 0 {
 		seen := map[string]bool{}
@@ -198,6 +227,20 @@ func ApplyAntigravityMetadata(s *transcript.Session, f SessionFile) {
 		desc := sub.Title
 		if matchedCall != nil {
 			tName, role := parseInvokeSubagentInput(matchedCall.Input)
+			if matchedCall.Name == "swarm" {
+				var sw struct {
+					Name  string `json:"name"`
+					Brief string `json:"brief"`
+				}
+				if json.Unmarshal(matchedCall.Input, &sw) == nil {
+					if tName == "" {
+						tName = sw.Name
+					}
+					if role == "" {
+						role = sw.Brief
+					}
+				}
+			}
 			if agentType == "" && tName != "" {
 				agentType = tName
 			}
@@ -251,22 +294,52 @@ func matchSubagentToolCall(parent *transcript.Session, sub SubagentFile, used ma
 			return tc.ID, tc
 		}
 	}
-	// 2. Match invoke_subagent by TypeName == AgentName.
+	// 2. Match invoke_subagent by TypeName == AgentName, or swarm(action:"add") by worker name.
 	if sub.AgentName != "" {
 		for _, tc := range parent.ToolCalls {
-			if used[tc.ID] || tc.Name != "invoke_subagent" {
-				continue
-			}
-			tName, _ := parseInvokeSubagentInput(tc.Input)
-			if strings.EqualFold(tName, sub.AgentName) {
-				return tc.ID, tc
+			switch tc.Name {
+			case "invoke_subagent":
+				if used[tc.ID] {
+					continue
+				}
+				tName, _ := parseInvokeSubagentInput(tc.Input)
+				if strings.EqualFold(tName, sub.AgentName) {
+					return tc.ID, tc
+				}
+			case "swarm":
+				var sw struct {
+					Action string   `json:"action"`
+					Name   string   `json:"name"`
+					Tasks  []string `json:"tasks"`
+					N      int      `json:"n"`
+				}
+				if json.Unmarshal(tc.Input, &sw) == nil && strings.EqualFold(sw.Action, "add") && sw.Name != "" {
+					sharded := len(sw.Tasks) > 1 || sw.N > 1
+					if used[tc.ID] && !sharded {
+						continue
+					}
+					if strings.EqualFold(sw.Name, sub.AgentName) || strings.HasPrefix(strings.ToLower(sub.AgentName), strings.ToLower(sw.Name)+"-") {
+						return tc.ID, tc
+					}
+				}
 			}
 		}
 	}
-	// 3. Fallback to first unused invoke_subagent call.
+	// 3. Fallback to first unused invoke_subagent or swarm(action:"add") call.
 	for _, tc := range parent.ToolCalls {
-		if !used[tc.ID] && tc.Name == "invoke_subagent" {
+		if used[tc.ID] {
+			continue
+		}
+		if tc.Name == "invoke_subagent" {
 			return tc.ID, tc
+		}
+		if tc.Name == "swarm" {
+			var sw struct {
+				Action string `json:"action"`
+			}
+			if json.Unmarshal(tc.Input, &sw) == nil && strings.EqualFold(sw.Action, "add") {
+				return tc.ID, tc
+			}
 		}
 	}
 	return "", nil

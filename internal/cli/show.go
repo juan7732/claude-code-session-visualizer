@@ -64,7 +64,7 @@ that subagent's own transcript. --thinking adds thinking text to the timeline. -
 			if r.ArchivedOnly {
 				fmt.Fprintln(w, "Source   gone from ~/.claude; showing the archived copy")
 			}
-			printTimeline(w, s, r.Project, r.Pricing, width, showContext, showThinking)
+			printTimeline(w, s, r.Relations(), r.Project, r.Pricing, width, showContext, showThinking)
 			return nil
 		},
 	}
@@ -83,8 +83,8 @@ type event struct {
 	text string
 }
 
-func printTimeline(w io.Writer, s *transcript.Session, project string, pt *pricing.Table, width int, showContext, showThinking bool) {
-	sum := stats.Compute(s, project, stats.Options{Pricing: pt})
+func printTimeline(w io.Writer, s *transcript.Session, rel *transcript.Relations, project string, pt *pricing.Table, width int, showContext, showThinking bool) {
+	sum := stats.Compute(s, project, stats.Options{Relations: rel, Pricing: pt})
 	fmt.Fprintf(w, "Session  %s  %s\n", s.ID, sum.Title)
 	fmt.Fprintf(w, "Project  %s\n", project)
 	for i, c := range s.Cwds {
@@ -112,6 +112,31 @@ func printTimeline(w io.Writer, s *transcript.Session, project string, pt *prici
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "Models   %s\n", strings.Join(models, ", "))
+	if rel != nil && len(rel.Chapters) > 0 {
+		done := 0
+		for _, ch := range rel.Chapters {
+			if ch.Status == "done" {
+				done++
+			}
+		}
+		fmt.Fprintf(w, "Chapters %d (%d done)\n", len(rel.Chapters), done)
+	}
+	if rel != nil && rel.Swarm != nil {
+		swTitle := rel.Swarm.Title
+		if swTitle != "" {
+			swTitle += " · "
+		}
+		fmt.Fprintf(w, "Swarm    %s%d workers · %d posts · %d peer mentions\n", swTitle, len(rel.Swarm.Members), len(rel.Swarm.Posts), len(rel.Swarm.Edges))
+	}
+	if s.BattleID != "" {
+		outcome := "undecided"
+		if s.WinningConversationID == s.ID {
+			outcome = "winner ★"
+		} else if s.WinningConversationID != "" {
+			outcome = "vs winner " + s.WinningConversationID
+		}
+		fmt.Fprintf(w, "Battle   %s (%s)\n", s.BattleID, outcome)
+	}
 	if s.Partial {
 		fmt.Fprintln(w, "Note     transcript ends mid-line: the session is still being written")
 	}
@@ -217,6 +242,18 @@ func printTimeline(w io.Writer, s *transcript.Session, project string, pt *prici
 			text = fmt.Sprintf("compaction %d (%s): %s → %s tokens  (skit context <id> --compaction %d)", i, c.Metadata.Trigger, stats.FormatTokens(c.Metadata.PreTokens), stats.FormatTokens(c.Metadata.PostTokens), i)
 		}
 		events = append(events, event{c.At, "✂", text})
+	}
+	if rel != nil {
+		for _, ch := range rel.Chapters {
+			if ch.StartAction < 0 || ch.StartAt.IsZero() {
+				continue
+			}
+			events = append(events, event{
+				ch.StartAt,
+				fmt.Sprintf("◆ chapter %d", ch.Index+1),
+				fmt.Sprintf("[%s] %s  (actions %d–%d · %s · out %s)", ch.Status, truncate(ch.Title, width-36), ch.StartAction, ch.EndAction, shortDuration(time.Duration(ch.Seconds*float64(time.Second))), stats.FormatTokens(ch.OutputTokens)),
+			})
+		}
 	}
 	for _, r := range s.Records {
 		if r.Type == "system" && r.Subtype == "api_error" {
