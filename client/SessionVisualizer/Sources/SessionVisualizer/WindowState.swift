@@ -63,7 +63,13 @@ final class TranscriptState {
     /// Where j and k are.
     var focus: NodeKey?
     var query = ""
-    /// The nodes that match the query, in reading order, and the one being shown.
+    /// "" for keyword, "hybrid" for both, "meaning" for prose similarity.
+    var mode = ""
+    /// Why the last find-in-session failed (e.g. missing vectors or model), nil when healthy.
+    var findFailure: String?
+    /// Words to highlight inline: empty in pure Meaning mode, where hits need share no literal word.
+    var highlightQuery: String { mode == SearchMode.meaning ? "" : query }
+    /// The nodes that match the query, and the one being shown.
     var hits: [NodeKey] = []
     var hitIndex = 0
     /// Rows on screen now (for the scroll map).
@@ -80,6 +86,7 @@ final class TranscriptState {
     /// The Summary's "search this session" box.
     var summaryQuery = ""
     var summaryKind = ""
+    var summaryMode = ""
 }
 
 /// The lists of the Claude page.
@@ -398,6 +405,7 @@ final class WindowState {
         var session: String
         var key: NodeKey
         var query: String?
+        var mode: String?
         /// Select it (the drawer opens), or only bring it into view.
         var select = false
     }
@@ -415,10 +423,11 @@ final class WindowState {
     /// Opens a session, on a node of it when one is given: the session loads
     /// first, then `applyPending` lands on the node. A session opened from a
     /// list starts on its Summary; a hit or a link says which view it means.
-    func open(session id: String, at key: NodeKey? = nil, query: String? = nil, select: Bool = false, view: SessionView = .transcript) {
+    func open(session id: String, at key: NodeKey? = nil, query: String? = nil, mode: String? = nil, select: Bool = false, view: SessionView = .transcript) {
         go(to: .session(id), view: view)
+        if let mode { transcript.mode = mode }
         if let query { transcript.query = query }
-        pending = key.map { Pending(session: id, key: $0, query: query, select: select) }
+        pending = key.map { Pending(session: id, key: $0, query: query, mode: mode, select: select) }
     }
 
     /// Lands on the pending node, now that its session is there to look in.
@@ -428,18 +437,19 @@ final class WindowState {
         if pending.select {
             select(pending.key, in: model)
         } else {
-            reveal(pending.key, in: model, query: pending.query, view: sessionView)
+            reveal(pending.key, in: model, query: pending.query, mode: pending.mode, view: sessionView)
         }
     }
 
     /// Shows a node in the Transcript without selecting it: the keyboard is on
     /// it and its row is in view, and the drawer stays as it was. With a query,
     /// find-in-session carries it and starts on this node.
-    func reveal(_ key: NodeKey, in model: SessionModel, query: String? = nil, view: SessionView = .transcript) {
+    func reveal(_ key: NodeKey, in model: SessionModel, query: String? = nil, mode: String? = nil, view: SessionView = .transcript) {
         sessionView = view
         if let turn = model.turnIndex(of: key), transcript.folded.contains(turn), model.isHiddenWhenFolded(key) {
             setFolded(turn, false, in: model)
         }
+        if let mode { transcript.mode = mode }
         if let query {
             transcript.query = query
             transcript.startAt = key

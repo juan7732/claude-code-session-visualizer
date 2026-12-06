@@ -193,7 +193,7 @@ private struct TurnRow: View {
     var body: some View {
         if let turn = model.turn(index) {
             let prompt = model.prompt(ofTurn: index)
-            let inline = InlineText(palette: palette, query: window.transcript.query)
+            let inline = InlineText(palette: palette, query: window.transcript.highlightQuery)
             let said = prompt.map { SessionModel.firstLine($0.text, max: 140) } ?? ""
             VStack(spacing: 0) {
                 Rectangle().fill(palette.line2).frame(height: 1).padding(.bottom, 4)
@@ -243,7 +243,7 @@ private struct ActionRow: View {
             let said = model.said.contains(index)
             let working = span.map { $0.genEnd.timeIntervalSince($0.start) } ?? 0
             let running = span.map { $0.toolsEnd.timeIntervalSince($0.genEnd) } ?? 0
-            let inline = InlineText(palette: palette, query: window.transcript.query)
+            let inline = InlineText(palette: palette, query: window.transcript.highlightQuery)
             LedgerColumns(clock: span?.start ?? action.at, duration: working + running > 0 ? SessionModel.duration(working + running) : nil) {
                 icon(calls, said: said)
             } what: {

@@ -346,4 +346,59 @@ import Testing
         _ = await store.find("two words", in: "aaa", kind: "tool_use")
         #expect(server.requests.contains { $0.hasPrefix("GET /v0/search?q=two%20words&limit=500&session=aaa&kind=tool_use ") })
     }
+
+    @Test func meaningAndHybridModesPropagateOutsideSearchPage() async throws {
+        // Scopes omit tool calls in Meaning mode, and keep them in Keyword and Hybrid.
+        #expect(SearchMode.scopes(for: SearchMode.meaning).map(\.kind) == ["", "prompt", "assistant", "thinking"])
+        #expect(SearchMode.scopes(for: SearchMode.hybrid).contains { $0.kind == "tool_result" })
+        #expect(SearchMode.scopes(for: SearchMode.keyword).contains { $0.kind == "tool_use" })
+
+        // Reading order for Keyword vs deduplicated nearest-first relevance order for Meaning and Hybrid.
+        let reading: [NodeKey] = [.turn(0), .action(0), .turn(1), .action(1), .action(2)]
+        let hits = [
+            SearchHit(session: "aaa", turn: 1, action: 2, kind: "assistant", snippet: "closest", match: "meaning", cosine: 0.85),
+            SearchHit(session: "aaa", turn: 1, action: 2, kind: "thinking", snippet: "duplicate node", match: "meaning", cosine: 0.80),
+            SearchHit(session: "aaa", turn: 0, action: 0, kind: "assistant", snippet: "earlier in session", match: "meaning", cosine: 0.76),
+        ]
+        #expect(SearchMode.orderedNodes(from: hits, in: reading, byReadingOrder: true) == [.action(0), .action(2)])
+        #expect(SearchMode.orderedNodes(from: hits, in: reading, byReadingOrder: false) == [.action(2), .action(0)])
+
+        // Opening or revealing a hit carries the search mode into ⌘F, and pure Meaning suppresses literal word highlights.
+        let model = try ModelTests.model()
+        let window = WindowState()
+        window.open(session: model.doc.id, at: .action(3), query: "retention policy", mode: SearchMode.meaning)
+        #expect(window.transcript.mode == SearchMode.meaning && window.transcript.highlightQuery.isEmpty)
+        window.applyPending(in: model)
+        #expect(window.transcript.mode == SearchMode.meaning && window.transcript.focus == .action(3))
+        window.reveal(.action(1), in: model, query: "retention policy", mode: SearchMode.hybrid)
+        #expect(window.transcript.mode == SearchMode.hybrid && window.transcript.highlightQuery == "retention policy")
+
+        // In-session findResult passes mode, treats stopword-only 400 as empty, and keeps 409 missing-vector advice.
+        let base = Fake.responder()
+        let server = try StubServer(path: StubServer.freshPath(), concurrent: false) { req in
+            let line = req.prefix { $0 != "\r" }
+            if line.contains("mode=meaning") && line.contains("q=unindexed") {
+                return StubServer.http(409, Data(#"{"error":"no vectors in the index: run `skit embed`"}"#.utf8))
+            }
+            if line.contains("q=the") && !line.contains("mode=") {
+                return StubServer.http(400, Data(#"{"error":"nothing to search for in \"the\""}"#.utf8))
+            }
+            return base(req)
+        }
+        let store = StoreTests.store(server)
+        await store.connect()
+
+        let stopwordOutcome = await store.findResult("the", in: "aaa")
+        #expect((try? stopwordOutcome.get()) == [])
+
+        let missingVectors = await store.findResult("unindexed", in: "aaa", mode: SearchMode.meaning)
+        switch missingVectors {
+        case .success:
+            Issue.record("expected 409 missing vectors error")
+        case .failure(let error):
+            #expect("\(error)".contains("skit embed"))
+            #expect(SearchMode.compactFailureLabel("\(error)") == "run skit embed")
+        }
+        #expect(server.requests.contains { $0.hasPrefix("GET /v0/search?q=unindexed&limit=500&session=aaa&mode=meaning ") })
+    }
 }

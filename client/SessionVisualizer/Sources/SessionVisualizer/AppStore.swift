@@ -238,6 +238,10 @@ final class AppStore {
     }
 
     private func establish(restart: Bool) async {
+        let onStarting: @Sendable (String) async -> Void = { binary in
+            await MainActor.run { self.engine = .starting(binary: binary) }
+        }
+        let outcome: EngineConnector.Outcome
         if restart {
             guard let binary = locator.findBinary() else {
                 engine = .missing(lookedIn: locator.binaryCandidates)
@@ -247,23 +251,10 @@ final class AppStore {
                 notice = Self.moveAdvice(place)
                 return
             }
-            engine = .starting(binary: binary)
-            do {
-                let install = installAgent
-                _ = try await Blocking.run { try install(binary) }
-            } catch {
-                engine = .failed("skit service install: \(error)")
-                return
-            }
-            // The old process is on its way out; give the new one a moment to listen.
-            for _ in 0..<20 {
-                try? await Task.sleep(for: .milliseconds(300))
-                if let list = try? await client.routes(), SkitClient.missingRoutes(in: list.routes).isEmpty { break }
-            }
-        }
-        engine = .connecting
-        let outcome = await connector.connect { binary in
-            await MainActor.run { self.engine = .starting(binary: binary) }
+            outcome = await connector.start(binary, onStarting: onStarting)
+        } else {
+            engine = .connecting
+            outcome = await connector.connect(onStarting: onStarting)
         }
         switch outcome {
         case .ready(let list):
@@ -792,9 +783,21 @@ final class AppStore {
         if generations[id, default: 0] == generation { times[id] = result }
     }
 
-    /// Keyword search inside one session: the nodes that match, in reading order.
-    func find(_ query: String, in id: String, kind: String? = nil) async -> [SearchHit] {
-        (try? await client.search(query, session: id, kind: kind, limit: 500)) ?? []
+    /// Search inside one session: keyword by default, or meaning / hybrid when `mode` is set.
+    func find(_ query: String, in id: String, kind: String? = nil, mode: String? = nil) async -> [SearchHit] {
+        (try? await findResult(query, in: id, kind: kind, mode: mode).get()) ?? []
+    }
+
+    /// Search inside one session, keeping actionable failures (missing vectors, missing model, sidecar down).
+    func findResult(_ query: String, in id: String, kind: String? = nil, mode: String? = nil) async -> Result<[SearchHit], SkitError> {
+        do {
+            return .success(try await client.search(query, session: id, kind: kind, mode: mode, limit: 500))
+        } catch let error as SkitError {
+            if SearchMode.isEmptyKeywordQuery(error) { return .success([]) }
+            return .failure(error)
+        } catch {
+            return .failure(.unreachable("\(error)"))
+        }
     }
 
     /// Search across every archived session. A failure is its reason, in words.

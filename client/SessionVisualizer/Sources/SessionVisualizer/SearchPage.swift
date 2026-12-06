@@ -57,13 +57,7 @@ struct SearchPage: View {
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .background(palette.panel, in: RoundedRectangle(cornerRadius: Metric.radius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Metric.radius, style: .continuous).stroke(palette.line2))
-                Picker("Search by", selection: Binding(get: { state.mode }, set: { state.mode = $0 })) {
-                    Text("Keyword").tag("")
-                    Text("Hybrid").tag("hybrid")
-                    Text("Meaning").tag("meaning")
-                }
-                .labelsHidden().fixedSize()
-                .help("Keyword finds the words you typed. Meaning finds what was said about it, shared words or not; it reads prompts, replies and thinking, not tool calls. Hybrid lists what is close in meaning first, then the keyword hits.")
+                SearchModePicker(mode: Binding(get: { state.mode }, set: { state.mode = $0 }))
             }
             .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 6)
 
@@ -315,7 +309,7 @@ struct SearchPage: View {
 
     private func open(_ hit: SearchHit) {
         remember(needle)
-        window.open(session: hit.session, at: SessionModel.key(for: hit), query: needle)
+        window.open(session: hit.session, at: SessionModel.key(for: hit), query: needle, mode: window.search.mode)
     }
 
     /// The last six searches that led somewhere, newest first; none when Settings says to keep none.

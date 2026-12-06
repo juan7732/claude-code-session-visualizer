@@ -101,3 +101,73 @@ enum SearchKind {
         }
     }
 }
+
+/// How search matches: literal words (`""`), meaning (`"meaning"`), or both (`"hybrid"`).
+enum SearchMode {
+    static let keyword = ""
+    static let hybrid = "hybrid"
+    static let meaning = "meaning"
+
+    static let options: [(mode: String, label: String)] = [
+        (keyword, "Keyword"),
+        (hybrid, "Hybrid"),
+        (meaning, "Meaning"),
+    ]
+
+    static let help = "Keyword finds the words you typed. Meaning finds what was said about it, shared words or not; it reads prompts, replies, thinking and summaries, not tool calls. Hybrid lists what is close in meaning first, then the keyword hits."
+
+    /// Scopes available in a mode: tool calls and tool results have no vectors in Meaning mode.
+    static func scopes(for mode: String) -> [(kind: String, label: String)] {
+        mode == meaning
+            ? SearchKind.scopes.filter { $0.kind != "tool_use" && $0.kind != "tool_result" }
+            : SearchKind.scopes
+    }
+
+    /// Whether a search error is keyword mode saying a stopword-only query has no searchable word.
+    nonisolated static func isEmptyKeywordQuery(_ error: SkitError) -> Bool {
+        if case .engine(let status, let message) = error, status == 400, message.hasPrefix("nothing to search for") {
+            return true
+        }
+        return false
+    }
+
+    /// Short status label for compact chrome (such as ⌘F in the toolbar) when meaning search cannot run.
+    nonisolated static func compactFailureLabel(_ failure: String) -> String {
+        failure.contains("skit embed") ? "run skit embed" : "unavailable"
+    }
+
+    /// Maps search hits to valid transcript nodes: reading order for Keyword, engine relevance order (deduplicated) for Meaning and Hybrid.
+    static func orderedNodes(from hits: [SearchHit], in readingOrder: [NodeKey], byReadingOrder: Bool) -> [NodeKey] {
+        if byReadingOrder {
+            let keys = Set(hits.compactMap(SessionModel.key(for:)))
+            return readingOrder.filter(keys.contains)
+        }
+        let valid = Set(readingOrder)
+        var seen: Set<NodeKey> = []
+        var out: [NodeKey] = []
+        for key in hits.compactMap(SessionModel.key(for:)) where valid.contains(key) {
+            if seen.insert(key).inserted {
+                out.append(key)
+            }
+        }
+        return out
+    }
+}
+
+/// Mode switch (`Keyword | Hybrid | Meaning`) shared across the Search page, ⌘F, Summary, and ⌘K.
+struct SearchModePicker: View {
+    @Binding var mode: String
+    var controlSize: ControlSize = .regular
+
+    var body: some View {
+        Picker("Search by", selection: $mode) {
+            ForEach(SearchMode.options, id: \.mode) { option in
+                Text(option.label).tag(option.mode)
+            }
+        }
+        .labelsHidden()
+        .controlSize(controlSize)
+        .fixedSize()
+        .help(SearchMode.help)
+    }
+}

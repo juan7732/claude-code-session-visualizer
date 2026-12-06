@@ -303,11 +303,14 @@ public struct EngineConnector: Sendable {
         } catch {
             return .failed("skit service install: \(error)")
         }
+        var last: Outcome?
         for attempt in 0..<attempts {
-            if let outcome = await attach() { return outcome }
+            last = await attach()
+            if case .ready = last { return last! }
+            if case .failed = last { return last! }
             if attempt < attempts - 1 { try? await Task.sleep(for: pause) }
         }
-        return .failed("The background agent was installed but does not answer on \(client.http.socketPath). See serve.log in \(locator.skitHome).")
+        return last ?? .failed("The background agent was installed but does not answer on \(client.http.socketPath). See serve.log in \(locator.skitHome).")
     }
 
     /// Nil when nothing is listening; otherwise what answered, or why it could not be asked.
